@@ -1,0 +1,20 @@
+{
+  "all_passed": true,
+  "checks": {
+    "raw_rows_match_generator": true,
+    "clean_rows_match_generator": true,
+    "flagged_rows_match_qa_rules": true,
+    "flagged_rows_equal_rule_sum": true,
+    "monthly_revenue_reconciles": true,
+    "weekly_revenue_reconciles": true,
+    "delivered_orders_reconcile": true,
+    "month_2026-08_revenue_matches_metadata": true,
+    "month_2026-08_target_matches_metadata": true,
+    "month_2026-09_revenue_matches_metadata": true,
+    "month_2026-09_target_matches_metadata": true,
+    "month_2026-10_revenue_matches_metadata": true,
+    "month_2026-10_target_matches_metadata": true,
+    "month_2026-11_revenue_matches_metadata": true,
+    "month_2026-11_target_matches_metadata": true
+  }
+}

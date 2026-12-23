@@ -1,0 +1,5 @@
+﻿month_code,valid_orders,delivered_orders,in_transit_orders,revenue,avg_order_value,plan,plan_completion_pct,revenue_mom_pct,delivered_orders_mom_pct,avg_order_value_mom_pct,cancel_return_pct
+2026-08,130,121,0,324163.35,2679.04,300000.0,108.0,,,,6.9
+2026-09,135,120,0,275195.55,2293.3,319000.0,86.3,-15.1,-0.8,-14.4,11.1
+2026-10,145,133,0,456170.25,3429.85,344000.0,132.6,65.8,10.8,49.6,8.3
+2026-11,149,128,2,341441.95,2667.52,381000.0,89.6,-25.2,-3.8,-22.2,12.8
