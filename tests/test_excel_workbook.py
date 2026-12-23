@@ -1,9 +1,4 @@
-"""Сверка пересчитанной Excel-книги с результатами SQL-проекта.
-
-Тест рассчитан на готовую книгу из репозитория: она уже пересчитана.
-После пересборки `build_workbook.py` откройте её в Excel/LibreOffice и
-сохраните, иначе кэшированных значений формул не будет и тест будет пропущен.
-"""
+"""Checks for the recalculated Excel CRM dashboard and its consistency with SQL."""
 
 from __future__ import annotations
 
@@ -13,7 +8,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-WORKBOOK = REPO_ROOT / "excel-report" / "vetra-reporting-dashboard.xlsx"
+WORKBOOK = REPO_ROOT / "excel-report" / "crm-sales-dashboard.xlsx"
 OUTPUT = REPO_ROOT / "sql-reporting" / "output"
 
 
@@ -23,85 +18,113 @@ class ExcelWorkbookTests(unittest.TestCase):
         try:
             from openpyxl import load_workbook
         except ImportError as exc:  # pragma: no cover
-            raise unittest.SkipTest("openpyxl не установлен") from exc
+            raise unittest.SkipTest("openpyxl is not installed") from exc
         if not WORKBOOK.exists():
-            raise unittest.SkipTest("Нет собранной Excel-книги")
-        cls.data_book = load_workbook(WORKBOOK, data_only=True)
-        if cls.data_book["Дашборд"]["B7"].value is None:
-            raise unittest.SkipTest("Книга не пересчитана: откройте её в Excel/LibreOffice и сохраните")
-        cls.formula_book = load_workbook(WORKBOOK, data_only=False)
+            raise unittest.SkipTest("Excel workbook has not been built")
+        cls.book = load_workbook(WORKBOOK, data_only=True)
+        if cls.book["Dashboard"]["B6"].value is None:
+            raise unittest.SkipTest("Workbook is not recalculated; open it in Excel/LibreOffice and save")
+        cls.formulas = load_workbook(WORKBOOK, data_only=False)
 
     def test_dashboard_default_month(self):
-        ws = self.data_book["Дашборд"]
-        self.assertEqual(ws["H4"].value, "2026-11")
-        self.assertAlmostEqual(ws["B7"].value, 341_441.95, places=2)
-        self.assertEqual(ws["D7"].value, 128)
-        self.assertAlmostEqual(ws["F7"].value, 2667.52, places=2)
-        self.assertAlmostEqual(ws["H7"].value, 0.8961730971, places=6)
-        self.assertAlmostEqual(ws["H9"].value, 381_000, places=2)
-        self.assertIn("11 строк", ws["B10"].value)
-        # Итоги по менеджерам равны итогам месяца.
-        self.assertAlmostEqual(ws["H36"].value, ws["B7"].value, places=2)
-        self.assertEqual(ws["J36"].value, ws["D7"].value)
+        ws = self.book["Dashboard"]
+        self.assertEqual(ws["H4"].value, "2017-12")
+        self.assertAlmostEqual(ws["B6"].value, 1_131_573.0, places=2)
+        self.assertEqual(ws["D6"].value, 511)
+        self.assertAlmostEqual(ws["F6"].value, 0.78494623655914, places=6)
+        self.assertAlmostEqual(ws["H6"].value, 2_214.42857142857, places=4)
+        self.assertAlmostEqual(ws["B9"].value, 0.20515622354, places=5)
+        self.assertAlmostEqual(ws["D9"].value, 0.258620689655, places=5)
+        self.assertAlmostEqual(ws["F9"].value, 25.6300403226, places=4)
+        self.assertAlmostEqual(ws["H9"].value, -0.0424786169, places=5)
+        self.assertEqual(ws["G39"].value, "Total")
+        self.assertAlmostEqual(ws["H39"].value, 1_131_573.0, places=2)
+        self.assertEqual(ws["I39"].value, 511)
+        self.assertAlmostEqual(ws["J39"].value, ws["F6"].value, places=6)
+        self.assertEqual(len(ws._charts), 3)
 
-    def test_orders_qa_and_revenue(self):
-        ws = self.data_book["Заказы"]
-        qa = [ws.cell(row=r, column=15).value for r in range(2, 572)]
-        self.assertEqual(qa.count("OK"), 559)
-        self.assertEqual(qa.count("Ошибка"), 11)
-        self.assertEqual(len(qa), 570)
-        self.assertAlmostEqual(
-            sum(ws.cell(row=r, column=17).value or 0 for r in range(2, 572)),
-            1_396_971.10,
-            places=2,
-        )
-        flagged_amount = sum(
-            ws.cell(row=r, column=16).value or 0
-            for r in range(2, 572)
-            if ws.cell(row=r, column=15).value == "Ошибка"
-        )
-        self.assertAlmostEqual(flagged_amount, 13_112.00, places=2)
+    def test_monthly_and_full_year_calculations(self):
+        ws = self.book["Calc"]
+        self.assertAlmostEqual(ws["E11"].value, 1_134_672.0, places=2)
+        self.assertEqual(ws["F11"].value, 531)
+        self.assertAlmostEqual(ws["I11"].value, 0.820710973724884, places=6)
+        self.assertAlmostEqual(ws["E20"].value, 1_131_573.0, places=2)
+        self.assertEqual(ws["F20"].value, 511)
+        self.assertEqual(ws["B34"].value, 10_005_534.0)
+        self.assertEqual(ws["B35"].value, 4_238)
+        self.assertEqual(ws["B37"].value, 6_711)
+        self.assertAlmostEqual(ws["B38"].value, 0.631500521532, places=7)
+        self.assertAlmostEqual(ws["B39"].value, 2_360.909391222, places=4)
+        self.assertAlmostEqual(ws["B40"].value, 51.7819726286, places=4)
+        self.assertEqual(sum(ws.cell(row=r, column=5).value for r in range(11, 21)), 10_005_534.0)
+        self.assertEqual(sum(ws.cell(row=r, column=6).value for r in range(11, 21)), 4_238)
 
-    def test_quality_rules_and_totals(self):
-        ws = self.data_book["Проверка_данных"]
-        self.assertEqual(ws["B7"].value, 570)
-        self.assertEqual(ws["D7"].value, 11)
-        self.assertAlmostEqual(ws["F7"].value, 11 / 570, places=6)
-        self.assertEqual([ws[f"E{r}"].value for r in range(14, 27)], [2, 1, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 11])
-        self.assertEqual(ws["F26"].value, "Строк с ошибкой: 11")
+    def test_weekly_reconciliation_and_counts(self):
+        ws = self.book["Weekly"]
+        self.assertEqual(ws["B6"].value, "Mar 06–12")
+        self.assertEqual(ws["B48"].value, "Dec 25–31")
+        self.assertEqual(ws["E6"].value, 262_986.0)
+        self.assertEqual(ws["F6"].value, 118)
+        self.assertEqual(ws["G6"].value, 28)
+        self.assertAlmostEqual(ws["K9"].value, 251_370.75, places=2)
+        self.assertEqual(ws["E48"].value, 299_803.0)
+        self.assertAlmostEqual(ws["K48"].value, 265_738.0, places=2)
+        self.assertEqual(ws["E51"].value, 9_839_871.0)
+        self.assertEqual(ws["E52"].value, 10_005_534.0)
+        self.assertEqual(ws["E53"].value, 165_663.0)
+        self.assertEqual(ws["E54"].value, 0)
+        self.assertEqual(ws["E55"].value, "OK")
 
-    def test_weekly_report_reconciles(self):
-        ws = self.data_book["Недельный_отчёт"]
-        self.assertEqual([ws[f"B{r}"].value for r in range(6, 23)][0], "03.08–09.08")
-        self.assertEqual(ws["B22"].value, "23.11–29.11")
-        self.assertAlmostEqual(ws["E25"].value, 1_342_543.70, places=2)
-        self.assertAlmostEqual(ws["E26"].value, 1_396_971.10, places=2)
-        self.assertAlmostEqual(ws["E27"].value, 54_427.40, places=2)
-        self.assertAlmostEqual(ws["E28"].value, 0, places=2)
-        self.assertEqual(ws["E29"].value, "OK")
-        self.assertEqual(ws["F6"].value, 26)
-        self.assertEqual(ws["F22"].value, 25)
+    def test_data_quality_sheet(self):
+        ws = self.book["Data_Quality"]
+        expected = {
+            7: 8800, 8: 6711, 9: 4238, 10: 2473, 11: 2089, 12: 0, 13: 1480,
+            14: 1425, 15: 0, 16: 500, 17: 2089, 18: 0, 19: 0, 20: 0, 21: 0,
+        }
+        for row, value in expected.items():
+            self.assertEqual(ws[f"C{row}"].value, value, f"C{row}")
+        self.assertAlmostEqual(ws["D7"].value, 1.0, places=7)
+        self.assertAlmostEqual(ws["D13"].value, 1480 / 8800, places=7)
+
+    def test_opportunities_sheet_integrity(self):
+        ws = self.book["Opportunities"]
+        self.assertEqual(ws.max_row, 8801)
+        self.assertEqual(ws["I1"].value, "product_clean")
+        # All source opportunities are present; the visible raw scenario counts are checked in SQL too.
+        stages = {}
+        null_manager = 0
+        gtx_load = 0
+        for r in range(2, 8802):
+            stage = ws.cell(r, 5).value
+            stages[stage] = stages.get(stage, 0) + 1
+            if ws.cell(r, 10).value is None:
+                null_manager += 1
+            if ws.cell(r, 9).value == "GTX Pro":
+                gtx_load += 1
+        self.assertEqual(stages, {"Won": 4238, "Lost": 2473, "Engaging": 1589, "Prospecting": 500})
+        self.assertEqual(null_manager, 0)
+        self.assertEqual(gtx_load, 1480)
 
     def test_excel_matches_sql_outputs(self):
-        with (OUTPUT / "monthly_kpi.csv").open(encoding="utf-8-sig", newline="") as fh:
+        with (OUTPUT / "monthly_kpis.csv").open(encoding="utf-8-sig", newline="") as fh:
             monthly = list(csv.DictReader(fh))
-        nov = next(row for row in monthly if row["month_code"] == "2026-11")
-        ws = self.data_book["Дашборд"]
-        self.assertAlmostEqual(float(nov["revenue"]), ws["B7"].value, places=2)
-        self.assertEqual(int(nov["delivered_orders"]), ws["D7"].value)
-        self.assertAlmostEqual(float(nov["avg_order_value"]), ws["F7"].value, places=2)
-        self.assertAlmostEqual(float(nov["plan_completion_pct"]) / 100, ws["H7"].value, places=3)
-        with (OUTPUT / "weekly_kpi.csv").open(encoding="utf-8-sig", newline="") as fh:
+        dec = next(row for row in monthly if row["month_code"] == "2017-12")
+        dash = self.book["Dashboard"]
+        self.assertAlmostEqual(float(dec["won_revenue"]), dash["B6"].value, places=2)
+        self.assertEqual(int(dec["won_deals"]), dash["D6"].value)
+        self.assertAlmostEqual(float(dec["win_rate_pct"]) / 100, dash["F6"].value, places=3)
+        self.assertAlmostEqual(float(dec["avg_deal_size"]), dash["H6"].value, places=2)
+        with (OUTPUT / "weekly_kpis.csv").open(encoding="utf-8-sig", newline="") as fh:
             weekly = list(csv.DictReader(fh))
-        self.assertEqual(len(weekly), 17)
-        weekly_ws = self.data_book["Недельный_отчёт"]
-        self.assertAlmostEqual(sum(float(row["revenue"]) for row in weekly), weekly_ws["E25"].value, places=2)
+        self.assertEqual(len(weekly), 43)
+        self.assertAlmostEqual(sum(float(row["won_revenue"]) for row in weekly), 9_839_871.0, places=2)
 
-    def test_formulas_are_preserved_after_recalculation(self):
-        self.assertTrue(str(self.formula_book["Расчёт"]["B11"].value).startswith("=SUMIFS("))
-        self.assertTrue(str(self.formula_book["Заказы"]["O2"].value).startswith("=IF(OR("))
-        self.assertTrue(str(self.formula_book["Дашборд"]["B7"].value).startswith("="))
-        self.assertIn("SUMIFS", self.formula_book["Недельный_отчёт"]["E6"].value)
+    def test_formulas_preserved(self):
+        self.assertTrue(self.formulas["Calc"]["B24"].value.startswith("=SUMIFS("))
+        self.assertEqual(self.formulas["Dashboard"]["B6"].value, "=Calc!B24")
+        self.assertEqual(self.formulas["Dashboard"]["H4"].value, "2017-12")
+        self.assertTrue(self.formulas["Weekly"]["E6"].value.startswith("=SUMIFS("))
+        self.assertEqual(self.formulas["Data_Quality"]["C13"].value, '=COUNTIF(Opportunities!$C$2:$C$8801,"GTXPro")')
 
 
 if __name__ == "__main__":

@@ -1,11 +1,11 @@
-"""Запускает SQL-отчёты, сохраняет CSV и собирает markdown-отчёт.
+"""Run the CRM reporting SQL suite, export CSV files and build report.md.
 
-Сначала один раз соберите базу:
+First build the database:
     python sql-reporting/build_database.py
-Затем:
+Then:
     python sql-reporting/run_reports.py
 
-Зависимости: только стандартная библиотека Python.
+Only the Python standard library is required.
 """
 
 from __future__ import annotations
@@ -13,410 +13,377 @@ from __future__ import annotations
 import csv
 import json
 import sqlite3
-from collections import defaultdict
 from pathlib import Path
 
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-DATA_DIR = ROOT / "data"
-QUERIES = HERE / "queries"
 OUTPUT = HERE / "output"
 DB_PATH = HERE / "reporting.db"
+MONTH_NAMES = {
+    "01": "Jan", "02": "Feb", "03": "Mar", "04": "Apr", "05": "May", "06": "Jun",
+    "07": "Jul", "08": "Aug", "09": "Sep", "10": "Oct", "11": "Nov", "12": "Dec",
+}
 
 
-def fmt_money(value: float | int, digits: int = 2) -> str:
-    return f"{value:,.{digits}f}".replace(",", " ").replace(".", ",")
-
-
-def fmt_pct(value: float | int | None) -> str:
+def money(value: float | int | None, decimals: int = 2) -> str:
     if value is None:
         return "—"
-    return f"{value:.1f}%".replace(".", ",")
+    return f"${value:,.{decimals}f}"
 
 
-def fmt_signed_pct(value: float | int | None) -> str:
+def pct(value: float | int | None) -> str:
+    return "—" if value is None else f"{value:.1f}%"
+
+
+def signed_pct(value: float | int | None) -> str:
     if value is None:
         return "—"
-    if value > 0:
-        return f"+{value:.1f}%".replace(".", ",")
-    if value < 0:
-        return f"−{abs(value):.1f}%".replace(".", ",")
-    return "0,0%"
+    return f"{value:+.1f}%"
 
 
-def fmt_signed_money(value: float | int) -> str:
-    sign = "+" if value > 0 else "−" if value < 0 else ""
-    return f"{sign}{fmt_money(abs(value))} ₽"
+def month_label(code: str) -> str:
+    year, month = code.split("-")
+    return f"{MONTH_NAMES[month]} {year}"
 
 
 def query(db: sqlite3.Connection, filename: str, params: dict | None = None):
-    sql = (QUERIES / filename).read_text(encoding="utf-8")
+    sql = (HERE / "queries" / filename).read_text(encoding="utf-8")
     cursor = db.execute(sql, params or {})
-    columns = [description[0] for description in cursor.description]
+    columns = [item[0] for item in cursor.description]
     rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
     return columns, rows
 
 
 def save_csv(filename: str, columns: list[str], rows: list[dict]) -> None:
-    path = OUTPUT / filename
-    with path.open("w", newline="", encoding="utf-8-sig") as fh:
+    with (OUTPUT / filename).open("w", newline="", encoding="utf-8-sig") as fh:
         writer = csv.DictWriter(fh, fieldnames=columns)
         writer.writeheader()
         writer.writerows(rows)
 
 
 def md_table(headers: list[str], rows: list[list[str]], align: list[str] | None = None) -> str:
-    if align is None:
-        align = ["---"] * len(headers)
+    align = align or ["---"] * len(headers)
     lines = [
         "| " + " | ".join(headers) + " |",
         "| " + " | ".join(align) + " |",
     ]
-    lines.extend("| " + " | ".join(str(cell) for cell in row) + " |" for row in rows)
+    lines += ["| " + " | ".join(str(value) for value in row) + " |" for row in rows]
     return "\n".join(lines)
 
 
 def main() -> None:
     if not DB_PATH.exists():
         raise SystemExit(
-            "Нет reporting.db. Сначала выполните: python sql-reporting/build_database.py"
+            "reporting.db not found. Run: python sql-reporting/build_database.py"
         )
     OUTPUT.mkdir(exist_ok=True)
-    metadata = json.loads((DATA_DIR / "metadata.json").read_text(encoding="utf-8"))
     db = sqlite3.connect(DB_PATH)
-    db.row_factory = None
 
-    # --- Достаём все отчёты -------------------------------------------------
-    quality_cols, quality = query(db, "data_quality_issues.sql")
-    qrows_cols, qrows = query(db, "data_quality_rows.sql")
-    monthly_cols, monthly = query(db, "monthly_kpi.sql")
+    # ---------------------------------------------------------------- queries
+    quality_cols, quality = query(db, "data_quality_checks.sql")
+    quality_map = {row["check_name"]: row["affected_rows"] for row in quality}
+    open_cols, open_pipeline = query(db, "open_pipeline.sql")
+    monthly_cols, monthly = query(db, "monthly_kpis.sql")
+
+    period_start, period_end = db.execute(
+        "SELECT MIN(close_date), MAX(close_date) FROM sales_pipeline "
+        "WHERE deal_stage IN ('Won','Lost') AND close_date IS NOT NULL"
+    ).fetchone()
     weekly_cols, weekly = query(
-        db,
-        "weekly_kpi.sql",
-        {
-            "period_start": metadata["period_start"],
-            "period_end": metadata["period_end"],
-        },
+        db, "weekly_kpis.sql", {"period_start": period_start, "period_end": period_end}
     )
     latest_month = monthly[-1]["month_code"]
     previous_month = monthly[-2]["month_code"] if len(monthly) > 1 else None
-    region_cols, regions = query(db, "regional_summary.sql", {"month": latest_month})
-    category_cols, categories = query(db, "category_summary.sql", {"month": latest_month})
-    manager_cols, managers = query(db, "manager_plan.sql", {"month": latest_month})
-    _, previous_categories = (
-        query(db, "category_summary.sql", {"month": previous_month})
-        if previous_month
-        else ([], [])
-    )
-    _, previous_regions = (
-        query(db, "regional_summary.sql", {"month": previous_month})
-        if previous_month
-        else ([], [])
-    )
+    slices = {}
+    for filename, stem in (
+        ("office_summary.sql", "office_summary"),
+        ("product_summary.sql", "product_summary"),
+        ("manager_summary.sql", "manager_summary"),
+        ("sector_summary.sql", "sector_summary"),
+    ):
+        columns, rows = query(db, filename, {"month": latest_month})
+        slices[stem] = rows
+        save_csv(f"{stem}_{latest_month}.csv", columns, rows)
 
-    # --- Сохраняем CSV ------------------------------------------------------
-    save_csv("quality_issues.csv", quality_cols, quality)
-    save_csv("quality_rows.csv", qrows_cols, qrows)
-    save_csv("monthly_kpi.csv", monthly_cols, monthly)
-    save_csv("weekly_kpi.csv", weekly_cols, weekly)
-    save_csv(f"regional_summary_{latest_month}.csv", region_cols, regions)
-    save_csv(f"category_summary_{latest_month}.csv", category_cols, categories)
-    save_csv(f"manager_plan_{latest_month}.csv", manager_cols, managers)
+    save_csv("data_quality_checks.csv", quality_cols, quality)
+    save_csv("open_pipeline.csv", open_cols, open_pipeline)
+    save_csv("monthly_kpis.csv", monthly_cols, monthly)
+    save_csv("weekly_kpis.csv", weekly_cols, weekly)
 
-    # --- Контрольные сверки -------------------------------------------------
-    raw_rows = db.execute("SELECT COUNT(*) FROM orders_raw").fetchone()[0]
-    clean_rows = db.execute("SELECT COUNT(*) FROM v_orders_clean").fetchone()[0]
+    # -------------------------------------------------------------- validation
+    raw_count = db.execute("SELECT COUNT(*) FROM sales_pipeline").fetchone()[0]
     total_revenue = db.execute(
-        "SELECT ROUND(COALESCE(SUM(order_amount), 0), 2) "
-        "FROM v_orders_clean WHERE status = 'Доставлен'"
+        "SELECT ROUND(COALESCE(SUM(won_revenue), 0), 2) FROM v_opportunities"
     ).fetchone()[0]
-    flagged_total = next(
-        int(row["rows_affected"]) for row in quality if row["rule_code"] == "TOTAL"
-    )
-    weekly_revenue = round(sum(row["revenue"] for row in weekly), 2)
+    won_count = db.execute(
+        "SELECT COUNT(*) FROM v_opportunities WHERE deal_stage = 'Won'"
+    ).fetchone()[0]
+    lost_count = db.execute(
+        "SELECT COUNT(*) FROM v_opportunities WHERE deal_stage = 'Lost'"
+    ).fetchone()[0]
+    open_count = db.execute(
+        "SELECT COUNT(*) FROM v_opportunities WHERE deal_stage IN ('Engaging','Prospecting')"
+    ).fetchone()[0]
+    avg_cycle = db.execute(
+        "SELECT ROUND(AVG(cycle_days), 2) FROM v_opportunities WHERE deal_stage = 'Won'"
+    ).fetchone()[0]
+    weekly_revenue = round(sum(row["won_revenue"] for row in weekly), 2)
     outside_weeks = round(total_revenue - weekly_revenue, 2)
-    rule_sum = sum(int(row["rows_affected"]) for row in quality if row["rule_code"] != "TOTAL")
-
     checks = {
-        "raw_rows_match_generator": raw_rows == metadata["raw_rows"],
-        "clean_rows_match_generator": clean_rows == metadata["cleaned_rows"],
-        "flagged_rows_match_qa_rules": flagged_total == metadata["quality"]["flagged_rows"],
-        "flagged_rows_equal_rule_sum": flagged_total == rule_sum,
-        "monthly_revenue_reconciles": abs(sum(row["revenue"] for row in monthly) - total_revenue) < 0.01,
+        "raw_rows_8800": raw_count == 8800,
+        "closed_deals_6711": won_count + lost_count == 6711,
+        "won_deals_4238": won_count == 4238,
+        "lost_deals_2473": lost_count == 2473,
+        "open_opportunities_2089": open_count == 2089,
+        "monthly_revenue_reconciles": abs(sum(r["won_revenue"] for r in monthly) - total_revenue) < 0.01,
+        "weekly_rows_43": len(weekly) == 43,
         "weekly_revenue_reconciles": abs(weekly_revenue + outside_weeks - total_revenue) < 0.01,
-        "delivered_orders_reconcile": sum(row["delivered_orders"] for row in monthly)
-        == sum(row["delivered_orders"] for row in weekly)
-        + db.execute(
-            "SELECT COUNT(*) FROM v_orders_clean WHERE status='Доставлен' "
-            "AND order_date NOT BETWEEN ? AND ?",
-            ("2026-08-03", "2026-11-29"),
-        ).fetchone()[0],
+        "monthly_won_deals_sum": sum(r["won_deals"] for r in monthly) == won_count,
+        "monthly_closed_deals_sum": sum(r["closed_deals"] for r in monthly) == won_count + lost_count,
+        "product_label_mismatch_1480": quality_map["Product label GTXPro not in Products master"] == 1480,
+        "missing_account_1425": quality_map["Missing account"] == 1425,
+        "missing_engage_date_500": quality_map["Missing engage_date"] == 500,
+        "missing_close_date_2089": quality_map["Missing close_date or close_value"] == 2089,
+        "no_duplicate_ids": quality_map["Duplicate opportunity_id"] == 0,
+        "no_unmatched_products_after_normalization": db.execute(
+            "SELECT COUNT(*) FROM v_opportunities o LEFT JOIN products p "
+            "ON p.product = o.product WHERE p.product IS NULL"
+        ).fetchone()[0] == 0,
+        "latest_month_exists": latest_month == "2017-12" and previous_month == "2017-11",
+        "all_won_have_complete_dates_and_value": db.execute(
+            "SELECT COUNT(*) FROM v_opportunities WHERE deal_stage='Won' "
+            "AND (close_date IS NULL OR engage_date IS NULL OR close_value IS NULL OR close_value<=0 "
+            "OR cycle_days<0 OR manager IS NULL OR regional_office IS NULL)"
+        ).fetchone()[0] == 0,
     }
-    for month in metadata["summary_by_month"]:
-        part = next((row for row in monthly if row["month_code"] == month["month_code"]), None)
-        checks[f"month_{month['month_code']}_revenue_matches_metadata"] = (
-            part is not None and abs(part["revenue"] - month["revenue"]) < 0.01
-        )
-        checks[f"month_{month['month_code']}_target_matches_metadata"] = (
-            part is not None and abs(part["plan"] - month["target"]) < 0.01
-        )
-    failed = [name for name, ok in checks.items() if not ok]
-    if failed:
-        raise AssertionError("Не прошли сверки: " + ", ".join(failed))
+    for stem, rows in slices.items():
+        checks[f"{stem}_reconciles_to_latest_month"] = abs(
+            sum(row["won_revenue"] for row in rows) - monthly[-1]["won_revenue"]
+        ) < 0.01
+    if not all(checks.values()):
+        failed = [name for name, ok in checks.items() if not ok]
+        raise AssertionError("Failed checks: " + ", ".join(failed))
 
-    # --- Готовим данные для текстового отчёта ------------------------------
-    month_labels = {m["code"]: m["label"] for m in metadata["months"]}
-    nov = monthly[-1]
-    prev = monthly[-2]
-    cat_prev = {row["category"]: row for row in previous_categories}
-    reg_prev = {row["region"]: row for row in previous_regions}
-    cat_delta = {
-        row["category"]: row["revenue"] - cat_prev.get(row["category"], {}).get("revenue", 0)
-        for row in categories
-    }
-    cat_prev_total = sum(row["revenue"] for row in previous_categories)
-    cat_delta_pct = {
-        row["category"]: (
-            (row["revenue"] / cat_prev[row["category"]]["revenue"] - 1) * 100
-            if row["category"] in cat_prev and cat_prev[row["category"]]["revenue"]
-            else None
-        )
-        for row in categories
-    }
-    reg_prev_total = sum(row["revenue"] for row in previous_regions)
-    above_plan = [row for row in managers if row["plan_completion_pct"] >= 100]
-    below_plan = [row for row in managers if row["plan_completion_pct"] < 100]
-    weekly_max = max(weekly, key=lambda row: row["revenue"])
-    weekly_min = min(weekly, key=lambda row: row["revenue"])
-    weekly_last = weekly[-1]
-    best_manager = max(managers, key=lambda row: row["plan_completion_pct"])
-    worst_manager = min(managers, key=lambda row: row["plan_completion_pct"])
-
-    # --- Markdown-отчёт -----------------------------------------------------
-    monthly_table = md_table(
-        [
-            "Месяц", "Валидные заказы", "Доставлено", "В пути", "Выручка, ₽",
-            "Средний чек, ₽", "План, ₽", "План, %", "Δ выручки, %", "Отмены+возвраты, %",
-        ],
+    # ------------------------------------------------------------- report data
+    latest = monthly[-1]
+    previous = monthly[-2]
+    update_text = (
+        f"revenue {signed_pct(latest['revenue_mom_pct'])}, "
+        f"win rate {latest['win_rate_pct']:.1f}% "
+        f"({latest['win_rate_pct'] - previous['win_rate_pct']:+.1f} pp month over month), "
+        f"average deal {money(latest['avg_deal_size'])}"
+    )
+    month_table = md_table(
+        ["Month", "Closed deals", "Won", "Lost", "Won revenue", "Win rate", "Avg deal", "Rev. MoM"],
         [
             [
-                month_labels[row["month_code"]],
-                row["valid_orders"],
-                row["delivered_orders"],
-                row["in_transit_orders"],
-                fmt_money(row["revenue"]),
-                fmt_money(row["avg_order_value"]),
-                fmt_money(row["plan"], 0),
-                fmt_pct(row["plan_completion_pct"]),
-                fmt_signed_pct(row["revenue_mom_pct"]),
-                fmt_pct(row["cancel_return_pct"]),
+                month_label(row["month_code"]),
+                row["closed_deals"],
+                row["won_deals"],
+                row["lost_deals"],
+                money(row["won_revenue"], 0),
+                pct(row["win_rate_pct"]),
+                money(row["avg_deal_size"]),
+                signed_pct(row["revenue_mom_pct"]),
             ]
             for row in monthly
         ],
-        ["---", "---:", "---:", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
+        ["---", "---:", "---:", "---:", "---:", "---:", "---:", "---:"],
     )
-    regions_table = md_table(
-        ["Регион", "Выручка, ₽", "Доставлено", "Средний чек, ₽", "Доля, %", "Δ к прошлому месяцу, ₽"],
+    office_table = md_table(
+        ["Regional office", "Won revenue", "Won deals", "Closed deals", "Win rate", "Avg deal"],
         [
             [
-                row["region"],
-                fmt_money(row["revenue"]),
-                row["delivered_orders"],
-                fmt_money(row["avg_order_value"]),
-                fmt_pct(row["revenue_share_pct"]),
-                f"{row['revenue'] - reg_prev.get(row['region'], {}).get('revenue', 0):+,.2f}".replace(",", " ").replace(".", ","),
+                row["regional_office"],
+                money(row["won_revenue"], 0),
+                row["won_deals"],
+                row["closed_deals"],
+                pct(row["win_rate_pct"]),
+                money(row["avg_deal_size"]),
             ]
-            for row in regions
+            for row in slices["office_summary"]
         ],
         ["---", "---:", "---:", "---:", "---:", "---:"],
     )
-    categories_table = md_table(
-        ["Категория", "Выручка, ₽", "Доставлено", "Средний чек, ₽", "Доля, %", "Δ к прошлому месяцу, ₽", "Δ, %"],
+    product_table = md_table(
+        ["Product", "Series", "Won revenue", "Share", "Won deals", "Win rate", "Avg deal"],
         [
             [
-                row["category"],
-                fmt_money(row["revenue"]),
-                row["delivered_orders"],
-                fmt_money(row["avg_order_value"]),
-                fmt_pct(row["revenue_share_pct"]),
-                f"{cat_delta[row['category']]:+,.2f}".replace(",", " ").replace(".", ","),
-                fmt_signed_pct(cat_delta_pct[row["category"]]),
+                row["product"],
+                row["series"],
+                money(row["won_revenue"], 0),
+                pct(row["revenue_share_pct"]),
+                row["won_deals"],
+                pct(row["win_rate_pct"]),
+                money(row["avg_deal_size"]),
             ]
-            for row in categories
+            for row in slices["product_summary"]
         ],
-        ["---", "---:", "---:", "---:", "---:", "---:", "---:"],
+        ["---", "---", "---:", "---:", "---:", "---:", "---:"],
     )
-    managers_table = md_table(
-        ["Менеджер", "План, ₽", "Выручка, ₽", "План, %", "Доставлено", "Средний чек, ₽"],
+    manager_table = md_table(
+        ["Manager", "Office", "Won revenue", "Won deals", "Closed", "Win rate", "Avg deal"],
         [
             [
                 row["manager"],
-                fmt_money(row["plan"], 0),
-                fmt_money(row["revenue"]),
-                fmt_pct(row["plan_completion_pct"]),
-                row["delivered_orders"],
-                fmt_money(row["avg_order_value"]),
+                row["regional_office"],
+                money(row["won_revenue"], 0),
+                row["won_deals"],
+                row["closed_deals"],
+                pct(row["win_rate_pct"]),
+                money(row["avg_deal_size"]),
             ]
-            for row in managers
+            for row in slices["manager_summary"]
         ],
-        ["---", "---:", "---:", "---:", "---:", "---:"],
+        ["---", "---", "---:", "---:", "---:", "---:", "---:"],
     )
-    quality_table = md_table(
-        ["Код", "Проверка", "Строк с замечанием"],
-        [[row["rule_code"], row["rule"], row["rows_affected"]] for row in quality],
-        ["---", "---", "---:"],
-    )
-    weekly_rows_md = md_table(
-        ["Неделя", "Выручка, ₽", "Доставлено", "Средний чек, ₽", "Δ WoW, %", "Среднее за 4 недели, ₽", "Отмены+возвраты, %"],
+    sector_table = md_table(
+        ["Sector (source label)", "Won revenue", "Won deals", "Win rate", "Avg deal"],
         [
             [
-                f"{row['week_start']} — {row['week_end']}",
-                fmt_money(row["revenue"]),
-                row["delivered_orders"],
-                fmt_money(row["avg_order_value"]),
-                fmt_signed_pct(row["revenue_wow_pct"]),
-                fmt_money(row["revenue_4w_avg"]) if row["revenue_4w_avg"] is not None else "—",
-                fmt_pct(row["cancel_return_pct"]),
+                row["sector"],
+                money(row["won_revenue"], 0),
+                row["won_deals"],
+                pct(row["win_rate_pct"]),
+                money(row["avg_deal_size"]),
             ]
-            for row in weekly
+            for row in slices["sector_summary"]
         ],
-        ["---", "---:", "---:", "---:", "---:", "---:", "---:"],
+        ["---", "---:", "---:", "---:", "---:"],
     )
+    open_table = md_table(
+        ["Open stage", "Opportunities", "Missing account"],
+        [
+            [row["deal_stage"], row["opportunities"], row["missing_account"]]
+            for row in open_pipeline
+        ],
+        ["---", "---:", "---:"],
+    )
+    weekly_max = max(weekly, key=lambda row: row["won_revenue"])
+    weekly_min = min(weekly, key=lambda row: row["won_revenue"])
+    weekly_last = weekly[-1]
+    open_total = sum(row["opportunities"] for row in open_pipeline)
+    open_missing_account = sum(row["missing_account"] for row in open_pipeline)
+    top3_share = sum(row["revenue_share_pct"] for row in slices["product_summary"][:3])
+    full_win_rate = 100.0 * won_count / (won_count + lost_count)
+    full_avg_deal = total_revenue / won_count
 
-    report_lines = [
-        "# Учебный SQL-отчёт по продажам ООО «Вектра»",
+    lines = [
+        "# CRM Sales Report — 2017",
         "",
-        "> **Учебный проект.** Компания, клиенты, менеджеры и показатели вымышлены; "
-        "данные синтетические. Это не отчётность реальной организации.",
+        "**Source:** [CRM + Sales + Opportunities](https://www.kaggle.com/datasets/innocentmfa/crm-sales-opportunities) "
+        "by Mursaleen Ameer (Kaggle: `innocentmfa`), licensed under **Apache License 2.0**. "
+        "The dataset describes a fictional company's CRM. Raw files are not modified.",
         "",
-        "**Период:** 01.08.2026–30.11.2026 · **срез:** 01.12.2026 · "
-        f"**источник:** {raw_rows} строк синтетической CRM/ERP-выгрузки.",
+        "**Scope:** opportunities in `sales_pipeline.csv`; reporting window is the close-date range "
+        f"`{period_start}` to `{period_end}`. Amounts are USD as provided in `close_value`.",
         "",
-        "## 1. Задача",
+        "**KPI definitions**",
         "",
-        "Подготовить регулярный отчёт по продажам: собрать валидные заказы, "
-        "рассчитать выручку, средний чек и выполнение плана, разложить выручку "
-        "по месяцам, регионам, категориям и менеджерам, проверить качество исходных "
-        "данных и сверить итоги разных разрезов.",
+        "- **Won revenue:** sum of `close_value` for deals closed as `Won` in the period.",
+        "- **Win rate:** `Won / (Won + Lost)` × 100. Open deals are excluded.",
+        "- **Average deal size:** won revenue / number of won deals.",
+        "- **Sales cycle:** `close_date - engage_date` in days, averaged over won deals.",
+        "- **Open pipeline:** `Engaging` and `Prospecting` opportunities; no close date or close value in the source.",
         "",
-        "**Определения:**",
+        "## 1. Headline numbers",
         "",
-        "- Выручка признаётся по валидным заказам со статусом `Доставлен` и равна "
-        "`quantity * unit_price * (1 - discount_pct / 100)`.",
-        "- Заказы `Отменён`, `Возврат` и `В пути` в выручку не входят. Их количество "
-        "показывается отдельно.",
-        "- Строка с критической ошибкой QA исключается из всех KPI до исправления.",
-        "- Полная календарная неделя — понедельник–воскресенье внутри периода.",
+        f"- **{raw_count:,}** opportunities: **{won_count + lost_count:,}** closed "
+        f"(**{won_count:,}** Won, **{lost_count:,}** Lost) and **{open_count:,}** open.",
+        f"- 2017 won revenue: **{money(total_revenue)}**; win rate **{pct(full_win_rate)}**; "
+        f"average deal **{money(full_avg_deal)}**; average won sales cycle **{avg_cycle:.1f} days**.",
+        f"- **{month_label(latest_month)}:** {update_text}. Won revenue is "
+        f"**{money(latest['won_revenue'], 0)}** from **{latest['won_deals']}** won deals "
+        f"out of **{latest['closed_deals']}** closed.",
         "",
-        "## 2. Главные цифры",
+        "## 2. Monthly performance",
         "",
-        f"- За период: **{fmt_money(total_revenue)} ₽** признанной выручки, "
-        f"**{sum(row['delivered_orders'] for row in monthly)} доставленных заказов**.",
-        f"- {month_labels[latest_month]}: **{fmt_money(nov['revenue'])} ₽** — "
-        f"**{fmt_signed_pct(nov['revenue_mom_pct'])}** к прошлому месяцу и "
-        f"**{fmt_pct(nov['plan_completion_pct'])}** плана. Средний чек — "
-        f"**{fmt_money(nov['avg_order_value'])} ₽** ({fmt_signed_pct(nov['avg_order_value_mom_pct'])} к октябрю).",
-        f"- План на {month_labels[latest_month].lower()} выполнили **{len(above_plan)} из {len(managers)}** "
-        f"менеджеров; лучший результат — {best_manager['manager']} "
-        f"({fmt_pct(best_manager['plan_completion_pct'])}), худший — {worst_manager['manager']} "
-        f"({fmt_pct(worst_manager['plan_completion_pct'])}).",
-        f"- Качество данных: **{flagged_total} из {raw_rows} строк** исключены из KPI "
-        f"({fmt_pct(flagged_total / raw_rows * 100)}); валидных строк — **{clean_rows}**.",
+        month_table,
         "",
-        "## 3. Месячная динамика",
+        "Revenue and win rate move sharply by close month. The dataset does not include targets, budgets "
+        "or forecasts, so this report compares actuals month over month rather than plan vs actual.",
         "",
-        monthly_table,
+        "## 3. Regional offices — December 2017",
         "",
-        "Что видно: октябрь был нетипично сильным (план перевыполнен), но в ноябре выручка "
-        "снизилась на четверть, а план выполнен менее чем на 90%. Средний чек упал сильнее "
-        "числа доставленных заказов — значит, дело не только в количестве заказов. "
-        f"Доля отмен и возвратов выросла с {fmt_pct(prev['cancel_return_pct'])} до "
-        f"{fmt_pct(nov['cancel_return_pct'])} — это стоит обсудить с бизнесом.",
+        office_table,
         "",
-        "## 4. Где изменилась выручка",
+        "## 4. Products — December 2017",
         "",
-        "### Категории — ноябрь 2026",
+        product_table,
         "",
-        categories_table,
+        f"The top three products generate **{top3_share:.1f}%** of December won revenue. "
+        "The `GTXPro` label was normalized to `GTX Pro` for product reporting.",
         "",
-        f"Снижение к октябрю дали офисная мебель ({fmt_signed_money(cat_delta.get('Офисная мебель', 0))}) "
-        f"и товары для кухни ({fmt_signed_money(cat_delta.get('Товары для кухни', 0))}). "
-        f"Бумага и расходники частично компенсировали падение "
-        f"({fmt_signed_money(cat_delta.get('Бумага и расходники', 0))}).",
+        "## 5. Managers — December 2017",
         "",
-        "### Регионы — ноябрь 2026",
+        manager_table,
         "",
-        regions_table,
+        "## 6. Account sectors — December 2017",
         "",
-        "## 5. План-факт по менеджерам — ноябрь 2026",
+        sector_table,
         "",
-        managers_table,
+        "Sector labels are shown as provided in `accounts.csv` (for example, `technolgy`).",
         "",
-        "## 6. Недельная динамика и сверка",
+        "## 7. Weekly trend and reconciliation",
         "",
-        f"В отчёт включены только {len(weekly)} полных недель. Самая высокая неделя — "
-        f"**{weekly_max['week_start']}–{weekly_max['week_end']}** "
-        f"({fmt_money(weekly_max['revenue'])} ₽), самая низкая — "
-        f"**{weekly_min['week_start']}–{weekly_min['week_end']}** "
-        f"({fmt_money(weekly_min['revenue'])} ₽). Последняя полная неделя: "
-        f"{fmt_money(weekly_last['revenue'])} ₽, {fmt_signed_pct(weekly_last['revenue_wow_pct'])} "
-        "к предыдущей; рост от низкой базы, поэтому смотрим и на среднее за 4 недели.",
+        f"Full weeks (Mon–Sun): **{len(weekly)}**, from `{weekly[0]['week_start']}` to "
+        f"`{weekly[-1]['week_end']}`. Highest week: `{weekly_max['week_start']}` with "
+        f"**{money(weekly_max['won_revenue'], 0)}**. Lowest week: `{weekly_min['week_start']}` "
+        f"with **{money(weekly_min['won_revenue'], 0)}**. Last week: "
+        f"**{money(weekly_last['won_revenue'], 0)}** ({signed_pct(weekly_last['revenue_wow_pct'])} week over week).",
         "",
-        weekly_rows_md,
+        f"- Sum of full weeks: **{money(weekly_revenue)}**",
+        f"- Days outside full weeks (`{period_start}` to `{weekly[0]['week_start']}` minus one day): "
+        f"**{money(outside_weeks)}**",
+        f"- Total won revenue: **{money(total_revenue)}** — difference **{money(0)}**.",
         "",
-        "**Сверка:**",
+        "The complete weekly table is in `weekly_kpis.csv`.",
         "",
-        f"- Полные недели: **{fmt_money(weekly_revenue)} ₽**.",
-        f"- Дни вне полных недель (01–02.08 и 30.11): **{fmt_money(outside_weeks)} ₽**.",
-        f"- Итого: **{fmt_money(weekly_revenue + outside_weeks)} ₽** = выручка периода "
-        f"**{fmt_money(total_revenue)} ₽**. Расхождение: **0,00 ₽**.",
+        "## 8. Open pipeline",
         "",
-        "## 7. Качество данных",
+        open_table,
         "",
-        quality_table,
+        f"Open pipeline totals **{open_total:,}** opportunities. **{open_missing_account:,}** of them have no "
+        "account name. All closed deals have an account, so closed-deal revenue is fully attributable.",
         "",
-        f"Уникальных проблемных строк — **{flagged_total}**. Полный построчный список "
-        "с расшифровкой — в файле `quality_rows.csv` этого каталога; в Excel-проекте "
-        "этим правилам соответствует лист «Проверка_данных».",
+        "## 9. Data quality and normalization",
         "",
-        "## 8. Ограничения и вопросы к бизнесу",
+        md_table(
+            ["Check", "Rows affected", "Treatment"],
+            [[row["check_name"], row["affected_rows"], row["treatment"]] for row in quality],
+            ["---", "---:", "---"],
+        ),
         "",
-        "- Данные синтетические и небольшие; выводы нужны для демонстрации метода, а не "
-        "для управленческих решений.",
-        "- В наборе нет себестоимости, маржи, рекламных расходов и истории изменений "
-        "статусов, поэтому нельзя оценить прибыльность и скорость доставки.",
-        "- Недельный отчёт намеренно не включает неполные недели; в месячном дашборде "
-        "«недели месяца» — это 7-дневные интервалы от 1-го числа, последний может быть короче.",
-        "- Вопросы к владельцу процесса: когда признавать выручку — при отгрузке или "
-        "доставке; как учитывать возвраты следующих периодов; почему ноябрьский план "
-        "выше фактического темпа; кто отвечает за исправление QA-ошибок и SLA по ним.",
+        "Key points: 0 duplicate opportunity IDs, 0 missing values among won deals, and 0 invalid won values. "
+        "The two adjustments visible in reporting are: `GTXPro` → `GTX Pro` (1,480 rows; 729 won deals) "
+        "and missing account → `Unknown` for open-stage records only. Missing close dates and values on "
+        "open opportunities are expected by the stage definition and are excluded from closed-deal KPIs.",
         "",
-        "## 9. Как воспроизвести",
+        "## 10. Reproduce",
         "",
         "```bash",
         "python sql-reporting/build_database.py",
         "python sql-reporting/run_reports.py",
-        "python -m unittest discover -s tests -p \"test_*.py\"",
+        "python -m unittest discover -s tests -p \"test_*.py\" -v",
         "```",
         "",
-        "Файлы результатов: `monthly_kpi.csv`, `weekly_kpi.csv`, "
-        f"`regional_summary_{latest_month}.csv`, `category_summary_{latest_month}.csv`, "
-        f"`manager_plan_{latest_month}.csv`, `quality_issues.csv`, `quality_rows.csv`.",
+        "Outputs: `monthly_kpis.csv`, `weekly_kpis.csv`, `office_summary_2017-12.csv`, "
+        "`product_summary_2017-12.csv`, `manager_summary_2017-12.csv`, `sector_summary_2017-12.csv`, "
+        "`open_pipeline.csv`, `data_quality_checks.csv`, `validation.json`.",
         "",
     ]
-    (OUTPUT / "report.md").write_text("\n".join(report_lines), encoding="utf-8")
+    (OUTPUT / "report.md").write_text("\n".join(lines), encoding="utf-8")
     (OUTPUT / "validation.json").write_text(
-        json.dumps({"all_passed": all(checks.values()), "checks": checks}, ensure_ascii=False, indent=2),
+        json.dumps({"all_passed": all(checks.values()), "checks": checks}, indent=2),
         encoding="utf-8",
     )
 
-    print(f"Строк в источнике: {raw_rows}; валидных: {clean_rows}; исключено: {flagged_total}")
-    print(f"Месяцев: {len(monthly)}; полных недель: {len(weekly)}; регионов: {len(regions)}; категорий: {len(categories)}; менеджеров: {len(managers)}")
-    print(f"Выручка за период: {fmt_money(total_revenue)} ₽")
-    print(f"Сверка недель: {fmt_money(weekly_revenue)} + {fmt_money(outside_weeks)} = {fmt_money(total_revenue)} — OK")
-    print(f"Проверок пройдено: {sum(checks.values())} из {len(checks)}")
-    print(f"CSV и report.md сохранены в: {OUTPUT}")
+    print(f"Rows: {raw_count:,} | closed: {won_count + lost_count:,} | won: {won_count:,} | lost: {lost_count:,} | open: {open_count:,}")
+    print(f"2017 won revenue: {money(total_revenue)} | win rate: {pct(full_win_rate)} | avg deal: {money(full_avg_deal)}")
+    print(f"Weekly reconciliation: {money(weekly_revenue)} + {money(outside_weeks)} = {money(total_revenue)} — OK")
+    print(f"Checks passed: {sum(checks.values())}/{len(checks)}")
+    print(f"CSV files and report.md written to: {OUTPUT}")
     db.close()
 
 

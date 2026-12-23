@@ -1,0 +1,18 @@
+﻿check_name,affected_rows,treatment
+Total opportunities,8800,Source: sales_pipeline.csv
+Closed deals (Won or Lost),6711,Used for closed-deal KPIs
+Open opportunities (Engaging or Prospecting),2089,Reported separately as open pipeline
+Duplicate opportunity_id,0,No action; identifiers are unique
+Product label GTXPro not in Products master,1480,Normalized to GTX Pro in the reporting view
+Sales agent not in sales_teams,0,No action; all agents matched
+Missing account,1425,All belong to open stages; displayed as Unknown
+Missing account on closed deals,0,No action; closed-deal revenue is fully attributable
+Nonblank account not in Accounts master,0,No action; all nonblank accounts matched
+Missing engage_date,500,All are Prospecting; expected by stage definition
+Missing close_date or close_value,2089,Open opportunities; excluded from closed-deal KPIs
+Won deals with missing close_date,0,No action
+Won deals with close_value <= 0 or missing,0,No action
+Lost deals with close_value > 0,0,No action
+Closed deals missing engage_date,0,No action
+Closed deals with close_date before engage_date,0,No action
+Closed deals outside 2017,0,No action

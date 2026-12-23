@@ -1,40 +1,31 @@
-# Портфолио начинающего специалиста по отчётности
+# CRM Sales Reporting Portfolio
 
-Учебные проекты по направлению **Reporting Analyst / Junior Data Reporting Specialist**: регулярный отчёт на синтетических данных о продажах, контроль качества, сверка показателей.
+Excel and SQL reporting projects built on the public **Kaggle CRM Sales Opportunities** dataset.
 
-> Компания «Вектра», клиенты, сотрудники и все показатели вымышлены. Данные синтетические и созданы только для демонстрации навыков.
+![CRM Sales Dashboard preview](excel-report/dashboard-preview.png)
 
-![Превью Excel-дашборда](excel-report/dashboard-preview.png)
+## Projects
 
-## Что внутри
-
-| Проект | Инструменты | Что демонстрирует |
+| Project | Tools | What it shows |
 |---|---|---|
-| [Excel: еженедельный и месячный дашборд](excel-report/README.md) | Excel, формулы, диаграммы, условное форматирование | KPI, план-факт, разрезы, месячный фильтр, недельный отчёт, 12 правил QA, сверка недель и месяцев |
-| [SQL: витрина продаж и контроль качества](sql-reporting/README.md) | SQLite, SQL: CTE, JOIN, оконные функции | очищенная витрина, ежемесячные и недельные KPI, регионы, категории, план-факт менеджеров, QA-слой |
-| [Данные](data/README.md) | Python, CSV | воспроизводимый синтетический набор из 570 строк с намеренными ошибками качества |
-| [Тесты](tests/) | Python `unittest` | 13 проверок: 7 SQL-тестов и 6 сверок пересчитанной Excel-книги с SQL-результатами |
+| [CRM Sales Dashboard](excel-report/README.md) | Excel, formulas, charts, data validation | Closed revenue, win rate, deal size, monthly and weekly trends, office/product/manager performance, data-quality checks |
+| [CRM Sales Reporting](sql-reporting/README.md) | SQLite, SQL, Python | Cleaning layer, monthly and weekly KPIs, slice reports, open pipeline, validation queries and tests |
 
-## Результат в цифрах
+## Key numbers
 
-- **570** исходных строк за 01.08–30.11.2026; срез на 01.12.2026.
-- **11** строк (1,9%) исключаются из KPI из-за критических ошибок QA; **559** строк проходят проверки.
-- Признанная выручка за период: **1 396 971,10 ₽**; доставлено **502** заказа.
-- Ноябрь 2026: **341 441,95 ₽** — на **25,2%** ниже октября и **89,6%** плана; средний чек **2 667,52 ₽**.
-- Снижение к октябрю дали офисная мебель (−77 912 ₽) и товары для кухни (−39 557 ₽); бумага и расходники частично компенсировали падение (+24 621 ₽).
-- План на ноябрь выполнили **4 из 8** менеджеров.
-- Сверка: выручка **17 полных недель** (1 342 543,70 ₽) + дни вне полных недель (54 427,40 ₽) = выручка периода (1 396 971,10 ₽). Расхождение **0,00 ₽**.
-- Excel и SQL независимо дают одинаковые итоговые суммы и количества строк; это проверяется тестом `tests/test_excel_workbook.py`.
+- **8,800** opportunities: **6,711** closed (4,238 Won / 2,473 Lost) and **2,089** open.
+- 2017 won revenue: **$10,005,534**; win rate **63.2%**; average deal size **$2,360.91**.
+- December 2017: **$1,131,573** won revenue, **511** won deals, **78.5%** win rate, average deal **$2,214.43**.
+- **14** automated tests pass: 7 SQL tests and 7 Excel/SQL consistency checks.
+- Weekly reconciliation: 43 full weeks + 5 days outside full weeks = full-year revenue, difference **$0**.
 
-## Как устроена работа с данными
+## Data
 
-1. **Сырой источник** — `orders.csv`: 570 строк, 14 полей.
-2. **Контроль качества** — 12 правил: дубли `order_id`, отсутствие обязательных полей, значения вне справочников, некорректные количество/цена/скидка, даты вне периода или с нарушенной хронологией.
-3. **Очищенный слой** — строки с ошибками не участвуют в KPI; в Excel они помечаются формулой, в SQL — отсекаются представлением `v_orders_clean`.
-4. **Определение выручки** — только валидные заказы со статусом `Доставлен`: `quantity × unit_price × (1 − discount_pct / 100)`. Заказы `Отменён`, `Возврат` и `В пути` в сумму не входят.
-5. **Сверки** — сумма месяцев = сумма недель + дни вне полных недель; сумма регионов = сумма категорий = сумма по менеджерам = выручка месяца.
+Source: **CRM + Sales + Opportunities** by Mursaleen Ameer (`innocentmfa`) on Kaggle — <https://www.kaggle.com/datasets/innocentmfa/crm-sales-opportunities>.
 
-## Быстрый запуск
+License: **Apache License 2.0**. Raw files are stored unmodified in `data/raw/`. The Kaggle page describes the data as a fictional company's CRM. See [data/README.md](data/README.md) for provenance, fields and quality notes.
+
+## Run
 
 ```bash
 python -m pip install -r requirements.txt
@@ -43,31 +34,17 @@ python sql-reporting/run_reports.py
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-Готовый Excel-файл уже лежит в репозитории и пересчитан. Его можно открыть без запуска кода: [vetra-reporting-dashboard.xlsx](excel-report/vetra-reporting-dashboard.xlsx).
+The Excel workbook in the repository is already recalculated. To rebuild it: `python excel-report/build_workbook.py`, then open it in Excel or LibreOffice to refresh formulas.
 
-Скрипт генерации данных: `python data/generate_data.py`. Сборка Excel с нуля требует `openpyxl`: `python excel-report/build_workbook.py`, затем пересчёт формул в Excel/LibreOffice.
-
-## Навыки, которые показывает портфолио
-
-- Excel/Google Таблицы: `SUMIFS`, `COUNTIFS`, `INDEX/MATCH`, `IFERROR`, `EDATE`, проверка данных, таблицы, диаграммы, условное форматирование.
-- SQL: `SELECT`, `JOIN`, `GROUP BY`, CTE, оконные `LAG`, `AVG`, `COUNT`, `SUM`; обработка дат и построение витрин.
-- Отчётность: KPI и их определения, план-факт, динамика месяц к месяцу и неделя к неделе, скользящее среднее, декомпозиция изменений.
-- Контроль качества: поиск дублей, пропусков, выбросов и нарушений логики; сверка итогов; явные ограничения и вопросы бизнесу.
-- Воспроизводимость: Python-скрипты, тесты, документация, понятная структура репозитория.
-
-## Ограничения
-
-Данные учебные и небольшие, без себестоимости, маржи и истории статусов. Это демонстрация подхода к регулярной отчётности, а не готовое решение для реальной компании. Для работы с реальными данными нужны согласованные определения показателей, регламент исправления ошибок и проверка политики компании по использованию ИИ и конфиденциальных данных.
-
-## Структура
+## Structure
 
 ```text
-.
-├── data/                 исходные CSV, генератор, метаданные
-├── excel-report/         книга, сборка, превью, README
-├── sql-reporting/        схема, запросы, скрипты, результаты, README
-├── tests/                unittest-проверки
-├── requirements.txt
-├── .gitignore
-└── LICENSE
+data/                 raw Kaggle files, source metadata, license, data notes
+excel-report/         workbook, builder script, previews, README
+sql-reporting/        SQLite schema, queries, runner, CSV outputs, report
+tests/                SQL and Excel consistency tests
 ```
+
+## License
+
+Code and written materials: MIT. Dataset: Apache License 2.0 (see `data/LICENSE-APACHE-2.0.txt` and `data/NOTICE.md`).

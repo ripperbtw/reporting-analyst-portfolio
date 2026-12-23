@@ -1,96 +1,75 @@
--- Учебная схема SQLite для портфолио Reporting Analyst.
--- Все данные синтетические.
+-- SQLite schema for the Kaggle CRM Sales Opportunities dataset.
+-- Source: https://www.kaggle.com/datasets/innocentmfa/crm-sales-opportunities
+-- License: Apache License 2.0. Raw files are loaded without modification.
 
-DROP VIEW IF EXISTS v_orders_clean;
-DROP TABLE IF EXISTS targets;
-DROP TABLE IF EXISTS orders_raw;
+DROP VIEW IF EXISTS v_opportunities;
+DROP TABLE IF EXISTS sales_pipeline;
+DROP TABLE IF EXISTS sales_teams;
+DROP TABLE IF EXISTS products;
+DROP TABLE IF EXISTS accounts;
 
-CREATE TABLE orders_raw (
-    order_id       TEXT,
-    order_date     TEXT,
-    customer_id    TEXT,
-    region         TEXT,
-    channel        TEXT,
-    manager        TEXT,
-    category       TEXT,
+CREATE TABLE accounts (
+    account          TEXT PRIMARY KEY,
+    sector           TEXT,
+    year_established INTEGER,
+    revenue          REAL,
+    employees        INTEGER,
+    office_location  TEXT,
+    subsidiary_of    TEXT
+);
+
+CREATE TABLE products (
+    product     TEXT PRIMARY KEY,
+    series      TEXT,
+    sales_price REAL
+);
+
+CREATE TABLE sales_teams (
+    sales_agent     TEXT PRIMARY KEY,
+    manager         TEXT,
+    regional_office TEXT
+);
+
+CREATE TABLE sales_pipeline (
+    opportunity_id TEXT PRIMARY KEY,
+    sales_agent    TEXT,
     product        TEXT,
-    quantity       REAL,
-    unit_price     REAL,
-    discount_pct   REAL,
-    status         TEXT,
-    ship_date      TEXT,
-    delivery_date  TEXT
+    account        TEXT,
+    deal_stage     TEXT,
+    engage_date    TEXT,
+    close_date     TEXT,
+    close_value    REAL
 );
 
-CREATE TABLE targets (
-    month_code      TEXT NOT NULL,
-    manager         TEXT NOT NULL,
-    revenue_target  REAL NOT NULL,
-    PRIMARY KEY (month_code, manager)
-);
+CREATE INDEX idx_pipeline_stage_date ON sales_pipeline (deal_stage, close_date);
+CREATE INDEX idx_pipeline_agent ON sales_pipeline (sales_agent);
 
-CREATE INDEX idx_orders_order_id ON orders_raw (order_id);
-CREATE INDEX idx_orders_order_date ON orders_raw (order_date);
-CREATE INDEX idx_orders_manager ON orders_raw (manager);
-
--- Слой очистки: в v_orders_clean попадают только строки, прошедшие
--- критические проверки. Логика совпадает с формулой QA в Excel-проекте.
-CREATE VIEW v_orders_clean AS
-WITH duplicate_ids AS (
-    SELECT order_id
-    FROM orders_raw
-    GROUP BY order_id
-    HAVING COUNT(*) > 1
-)
+-- Reporting layer.
+-- Transformations:
+--   1) product 'GTXPro' is normalized to the master label 'GTX Pro';
+--   2) missing account is displayed as 'Unknown';
+--   3) sales-team attributes are joined on sales_agent;
+--   4) won_revenue is close_value for Won deals and 0 otherwise;
+--   5) cycle_days is close_date - engage_date when both dates exist.
+CREATE VIEW v_opportunities AS
 SELECT
-    o.order_id,
-    o.order_date,
-    o.customer_id,
-    o.region,
-    o.channel,
-    o.manager,
-    o.category,
-    o.product,
-    o.quantity,
-    o.unit_price,
-    o.discount_pct,
-    o.status,
-    o.ship_date,
-    o.delivery_date,
-    strftime('%Y-%m', o.order_date) AS month_code,
-    ROUND(o.quantity * o.unit_price * (1 - o.discount_pct / 100.0), 2) AS order_amount
-FROM orders_raw AS o
-WHERE
-    o.order_id NOT IN (SELECT order_id FROM duplicate_ids)
-    AND COALESCE(TRIM(o.region), '') IN (
-        'Москва', 'Санкт-Петербург', 'Новосибирск', 'Иркутск',
-        'Екатеринбург', 'Казань', 'Краснодар', 'Владивосток'
-    )
-    AND COALESCE(TRIM(o.manager), '') IN (
-        'Анна Соколова', 'Дмитрий Орлов', 'Мария Лебедева', 'Илья Ковалёв',
-        'Елена Морозова', 'Сергей Волков', 'Ольга Никитина', 'Павел Фролов'
-    )
-    AND COALESCE(TRIM(o.category), '') IN (
-        'Канцелярия', 'Бумага и расходники', 'Электроника',
-        'Офисная мебель', 'Товары для кухни'
-    )
-    AND COALESCE(TRIM(o.channel), '') IN ('Сайт', 'Маркетплейс', 'Менеджер', 'Партнёр')
-    AND COALESCE(TRIM(o.status), '') IN ('Доставлен', 'Отменён', 'Возврат', 'В пути')
-    AND typeof(o.quantity) IN ('integer', 'real') AND o.quantity > 0
-    AND typeof(o.unit_price) IN ('integer', 'real') AND o.unit_price > 0
-    AND typeof(o.discount_pct) IN ('integer', 'real')
-    AND o.discount_pct BETWEEN 0 AND 100
-    AND date(o.order_date) IS NOT NULL
-    AND date(o.order_date) = o.order_date
-    AND o.order_date BETWEEN '2026-08-01' AND '2026-11-30'
-    AND (
-        o.ship_date IS NULL OR TRIM(o.ship_date) = ''
-        OR date(o.ship_date) IS NULL
-        OR o.ship_date >= o.order_date
-    )
-    AND (
-        o.delivery_date IS NULL OR TRIM(o.delivery_date) = ''
-        OR o.ship_date IS NULL OR TRIM(o.ship_date) = ''
-        OR date(o.delivery_date) IS NULL
-        OR o.delivery_date >= o.ship_date
-    );
+    p.opportunity_id,
+    p.sales_agent,
+    p.product AS product_raw,
+    CASE WHEN p.product = 'GTXPro' THEN 'GTX Pro' ELSE p.product END AS product,
+    p.account AS account_raw,
+    COALESCE(p.account, 'Unknown') AS account,
+    p.deal_stage,
+    p.engage_date,
+    p.close_date,
+    p.close_value,
+    CASE WHEN p.deal_stage = 'Won' THEN COALESCE(p.close_value, 0) ELSE 0 END AS won_revenue,
+    t.manager,
+    t.regional_office,
+    CASE
+        WHEN p.close_date IS NOT NULL AND p.engage_date IS NOT NULL
+        THEN CAST(ROUND(julianday(p.close_date) - julianday(p.engage_date)) AS INTEGER)
+    END AS cycle_days,
+    strftime('%Y-%m', p.close_date) AS close_month
+FROM sales_pipeline AS p
+LEFT JOIN sales_teams AS t ON t.sales_agent = p.sales_agent;

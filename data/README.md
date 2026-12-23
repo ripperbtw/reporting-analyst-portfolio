@@ -1,62 +1,53 @@
-# Данные учебного кейса
+# Data
 
-Все данные синтетические. Компания «Вектра» — вымышленный небольшой поставщик товаров для офиса. Совпадения с реальными компаниями, людьми или заказами случайны.
+## Source
 
-## Файлы
+- **Dataset:** CRM + Sales + Opportunities — <https://www.kaggle.com/datasets/innocentmfa/crm-sales-opportunities>
+- **Creator:** Mursaleen Ameer (Kaggle: `innocentmfa`)
+- **License:** Apache License 2.0 — full text in [LICENSE-APACHE-2.0.txt](LICENSE-APACHE-2.0.txt)
+- **Version / last updated on Kaggle:** version 1, 2024-05-08
+- **Retrieved:** 2026-12-24
+- **Attribution / changes:** see [NOTICE.md](NOTICE.md)
+- **Provenance and SHA-256:** [source.json](source.json)
 
-| Файл | Что содержит |
-|---|---|
-| `orders.csv` | 570 строк, 14 исходных полей; 11 строк содержат критические ошибки QA |
-| `targets.csv` | 32 цели: 4 месяца × 8 менеджеров |
-| `metadata.json` | период, справочники, ожидаемые значения и сводка по месяцам |
-| `qa_comments.json` | комментарии к 11 проблемным строкам в порядке `orders.csv` — только для демонстрационного листа Excel |
-| `generate_data.py` | детерминированный генератор: `python data/generate_data.py` |
+The Kaggle page describes the data as a **fictional company's CRM**. The five CSVs in `raw/` are stored without modification.
 
-## Период и срез
+## Raw files
 
-- Отчётный период: **01.08.2026–30.11.2026**.
-- Дата среза: **01.12.2026**.
-- Валюта: российский рубль (₽).
+| File | Rows | Fields |
+|---|---:|---|
+| `raw/sales_pipeline.csv` | 8,800 | `opportunity_id`, `sales_agent`, `product`, `account`, `deal_stage`, `engage_date`, `close_date`, `close_value` |
+| `raw/accounts.csv` | 85 | `account`, `sector`, `year_established`, `revenue`, `employees`, `office_location`, `subsidiary_of` |
+| `raw/products.csv` | 7 | `product`, `series`, `sales_price` |
+| `raw/sales_teams.csv` | 35 | `sales_agent`, `manager`, `regional_office` |
+| `raw/data_dictionary.csv` | 21 | `Table`, `Field`, `Description` |
 
-## Поля `orders.csv`
+`sales_pipeline.csv` covers four stages:
 
-| Поле | Тип | Описание |
-|---|---|---|
-| `order_id` | текст | Номер заказа; должен быть уникальным |
-| `order_date` | дата ISO | Дата заказа |
-| `customer_id` | текст | Идентификатор клиента |
-| `region` | текст | Регион из справочника; в одной строке пропуск |
-| `channel` | текст | Канал: Сайт, Маркетплейс, Менеджер, Партнёр |
-| `manager` | текст | Менеджер из справочника; в одной строке пропуск |
-| `category` | текст | Категория товара |
-| `product` | текст | Название товара |
-| `quantity` | число | Количество; в одной строке отрицательное |
-| `unit_price` | число | Цена за единицу; в одной строке 0 |
-| `discount_pct` | число | Скидка в процентах; в одной строке 120 |
-| `status` | текст | Доставлен, Отменён, Возврат, В пути; в одной строке неизвестный статус |
-| `ship_date` | дата ISO или пусто | Дата отгрузки |
-| `delivery_date` | дата ISO или пусто | Дата доставки |
+| Stage | Rows | Meaning |
+|---|---:|---|
+| Won | 4,238 | Closed deal; positive `close_value` and `close_date` |
+| Lost | 2,473 | Closed deal; `close_value = 0` and `close_date` exists |
+| Engaging | 1,589 | Open opportunity; no close date or value |
+| Prospecting | 500 | Open opportunity; no `engage_date`, close date or value |
 
-## Намеренные ошибки качества
+The closed-deal reporting period is **2017-03-01 to 2017-12-31** (all closed deals).
 
-Всего 11 проблемных строк из 570 (1,9%). Среди них: дубль `order_id` (затрагивает обе одинаковые строки), пустой регион, пустой менеджер, неизвестный статус, отрицательное количество, нулевая цена, скидка 120%, дата заказа в 2027 году, отгрузка раньше заказа, доставка раньше отгрузки.
+## Data quality notes
 
-Ошибочные строки исключаются из KPI до исправления. В Excel они помечаются формулой на листе `Заказы`, в SQL — не проходят в представление `v_orders_clean`.
+- **0** duplicate `opportunity_id` values; **0** missing sales agents; **0** missing values among Won deals.
+- **1,480** rows use the product label `GTXPro`, which is not in `products.csv`; the reporting layer normalizes it to **`GTX Pro`**. This affects 729 won deals and **$3,510,578** of won revenue.
+- **1,425** rows have no account. All of them are open opportunities (1,088 Engaging, 337 Prospecting). Closed deals have complete accounts; missing account is shown as `Unknown` in pipeline views.
+- **500** rows have no `engage_date`; all are Prospecting.
+- **2,089** rows have no `close_date` or `close_value`; all are open opportunities.
+- Open and lost deals are kept in counts but excluded from won revenue. `close_value` is treated as revenue for Won deals only.
 
-## Определение выручки
+## Derived fields
 
-Признанная выручка = сумма по валидным заказам со статусом `Доставлен`:
+Used in Excel and in the SQL view `v_opportunities`:
 
-```text
-quantity × unit_price × (1 − discount_pct / 100)
-```
-
-Заказы `Отменён`, `Возврат` и `В пути` в выручку не входят. В ноябре 2026 года два валидных заказа находятся «В пути».
-
-## Воспроизведение
-
-```bash
-python data/generate_data.py
-```
-
-Генератор использует `seed = 20261224`. Повторный запуск перезаписывает CSV, цели и метаданные тем же содержимым. После перегенерации пересоберите SQLite и Excel.
+- `product_clean` / `product`: `GTXPro` → `GTX Pro`;
+- `manager`, `regional_office`: from `sales_teams` matched on `sales_agent`;
+- `account_filled`: missing account → `Unknown`;
+- `cycle_days`: `close_date − engage_date` in days when both exist;
+- `close_month`: `YYYY-MM` of `close_date` for closed deals.

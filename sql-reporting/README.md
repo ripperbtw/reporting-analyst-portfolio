@@ -1,104 +1,79 @@
-# SQL: витрина продаж и контроль качества
+# CRM Sales Reporting — SQL
 
-Учебный SQL-проект на SQLite: очистить сырую выгрузку, посчитать регулярные KPI, разложить выручку по менеджерам и найти ошибки в данных.
+A SQLite reporting layer for the public Kaggle CRM Sales Opportunities dataset.
 
-**Готовый отчёт:** [output/report.md](output/report.md) · **Данные:** [../data/README.md](../data/README.md)
+**Full report:** [output/report.md](output/report.md)
 
-> Все данные синтетические; компания «Вектра» вымышлена.
-
-## Задача
-
-Подготовить повторяемый набор запросов для ежемесячной и еженедельной отчётности. Требования: явные определения показателей, исключение ошибочных строк, план-факт, динамика и сверка итогов.
-
-## Как запустить
-
-Нужен Python 3.10+; сторонние библиотеки не требуются.
+## Run
 
 ```bash
-# из корня репозитория
+# from the repository root
 python sql-reporting/build_database.py
 python sql-reporting/run_reports.py
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-`build_database.py` создаёт `reporting.db` из `data/orders.csv`, `data/targets.csv` и `schema.sql`. `run_reports.py` выполняет запросы, сохраняет CSV в `output/`, собирает `report.md` и проверяет 15 контрольных условий.
+Only the Python standard library is required. `build_database.py` creates `reporting.db` from the raw Kaggle CSVs and `schema.sql`. `run_reports.py` runs every query, writes CSV files and `output/report.md`, and checks the report totals.
 
-## Структура
+## Files
 
 ```text
 sql-reporting/
-├── schema.sql                    таблицы и представление v_orders_clean
-├── build_database.py             загрузка CSV → SQLite
-├── run_reports.py                запуск всех отчётов, CSV, markdown, сверки
+├── schema.sql                tables and v_opportunities view
+├── build_database.py         CSV → SQLite loader
+├── run_reports.py            queries → CSV, markdown report, validation
 ├── queries/
-│   ├── data_quality_issues.sql   сводка по 12 правилам QA
-│   ├── data_quality_rows.sql     построчный список проблем
-│   ├── monthly_kpi.sql           месячные KPI, план, динамика
-│   ├── weekly_kpi.sql            полные недели, WoW, среднее за 4 недели
-│   ├── regional_summary.sql      регионы за :month
-│   ├── category_summary.sql      категории за :month
-│   └── manager_plan.sql          план-факт менеджеров за :month
-└── output/                       CSV, report.md, validation.json
+│   ├── data_quality_checks.sql
+│   ├── monthly_kpis.sql
+│   ├── weekly_kpis.sql
+│   ├── office_summary.sql
+│   ├── product_summary.sql
+│   ├── manager_summary.sql
+│   ├── sector_summary.sql
+│   └── open_pipeline.sql
+└── output/                   CSV results, report.md, validation.json
 ```
 
-## Логика очистки
+## Reporting logic
 
-Представление `v_orders_clean` пропускает только строки, которые одновременно:
+`v_opportunities` joins `sales_pipeline` with `sales_teams`, normalizes `GTXPro` to `GTX Pro`, labels missing accounts as `Unknown`, and calculates `won_revenue`, `cycle_days` and `close_month`.
 
-- не являются дублем `order_id`;
-- имеют регион, менеджера, категорию, канал и статус из справочника;
-- имеют положительные количество и цену, скидку 0–100%;
-- имеют дату заказа внутри 01.08–30.11.2026;
-- не имеют отгрузки раньше заказа или доставки раньше отгрузки.
+- **Won revenue:** `close_value` for `Won` deals.
+- **Win rate:** `Won / (Won + Lost)`.
+- **Average deal size:** won revenue / won deals.
+- **Sales cycle:** `close_date − engage_date` in days for won deals.
+- **Reporting window:** 2017-03-01 to 2017-12-31 (the complete closed-deal date range).
 
-Правила SQL совпадают с формулой QA в Excel-проекте. Результат: **570 → 559 строк**, **11** проблемных строк исключены.
+## Key results
 
-**Признанная выручка** = только валидные заказы со статусом `Доставлен`:
-`ROUND(quantity * unit_price * (1 - discount_pct / 100), 2)`.
-
-## Что показывает отчёт
-
-| Показатель | Значение |
+| Metric | Value |
 |---|---:|
-| Исходные строки | 570 |
-| Валидные строки | 559 |
-| Исключено из KPI | 11 (1,9%) |
-| Выручка за 01.08–30.11.2026 | 1 396 971,10 ₽ |
-| Доставленных заказов | 502 |
-| Ноябрь 2026: выручка | 341 441,95 ₽ |
-| Ноябрь 2026: динамика к октябрю | −25,2% |
-| Ноябрь 2026: выполнение плана | 89,6% |
-| Ноябрь 2026: средний чек | 2 667,52 ₽ |
-| Полные недели | 17; сумма 1 342 543,70 ₽ |
-| Сверка недель и месяцев | расхождение 0,00 ₽ |
+| Opportunities | 8,800 |
+| Closed (Won + Lost) | 6,711 |
+| Won / Lost | 4,238 / 2,473 |
+| Open (Engaging + Prospecting) | 2,089 |
+| 2017 won revenue | $10,005,534.00 |
+| 2017 win rate | 63.2% |
+| 2017 average deal size | $2,360.91 |
+| December won revenue | $1,131,573.00 |
+| Full weeks / revenue | 43 / $9,839,871.00 |
+| Days outside full weeks | $165,663.00 |
+| Reconciliation difference | $0.00 |
 
-В `output/report.md` — все таблицы: месяцы, недели, регионы, категории, план-факт менеджеров и QA. Полный построчный список ошибок — в `output/quality_rows.csv`.
+## Outputs
 
-## Какие темы SQL использованы
+`output/report.md` contains the narrative, monthly table, December slices (office, product, manager, sector), weekly highlights and data-quality table. CSV files hold the full results:
 
-- `CREATE VIEW`, CTE, `GROUP BY`, агрегаты, `CASE`, `COALESCE`, `ROUND`, `NULLIF`.
-- Оконные функции: `LAG`, `AVG() OVER`, `SUM() OVER`, `COUNT() OVER`, `ROW_NUMBER`.
-- Полные календарные недели и арифметика дат SQLite.
-- Проверки качества на уровне строк и итогов.
-- Параметризованные запросы по месяцу.
+- `monthly_kpis.csv`, `weekly_kpis.csv`
+- `office_summary_2017-12.csv`, `product_summary_2017-12.csv`, `manager_summary_2017-12.csv`, `sector_summary_2017-12.csv`
+- `open_pipeline.csv`, `data_quality_checks.csv`, `validation.json`
 
-## Что проверяют тесты
+## SQL topics
 
-`tests/test_reports.py` содержит 7 тестов:
+CTEs, joins, conditional aggregation, `CASE`, window functions (`LAG`, `AVG OVER`, `COUNT OVER`, `SUM OVER`), date arithmetic, views and data-quality checks.
 
-- 570 исходных / 559 валидных строк, дубли и ошибки не попадают в витрину;
-- выручка 1 396 971,10 ₽ и 502 доставленных заказа;
-- ноябрьские KPI и помесячные значения;
-- 17 полных недель и сверка с месяцами;
-- 12 правил QA и 11 уникальных проблемных строк;
-- регионы, категории и менеджеры дают одинаковую сумму за ноябрь;
-- 4 из 8 менеджеров выполнили план.
+## Tests
 
-Дополнительно `tests/test_excel_workbook.py` сверяет пересчитанную Excel-книгу с результатами SQL: ноябрьские KPI, QA-счётчики, недельную сумму и сохранность формул.
+`tests/test_sql_reports.py` checks source counts, full-year metrics, monthly KPIs, 43-week reconciliation, data-quality counts, December slice totals and normalization. `tests/test_excel_workbook.py` verifies the Excel workbook independently and compares it with the SQL outputs.
 
-## Ограничения
-
-- Данные синтетические и небольшие; это не отчётность реальной организации.
-- Нет себестоимости, маржи, рекламных расходов и истории статусов, поэтому проект не оценивает прибыльность.
-- `reporting.db` — локальный артефакт сборки; его можно пересоздать командой из раздела «Как запустить».
-- SQLite выбран для воспроизводимости; синтаксис дат при переносе на PostgreSQL/ClickHouse нужно адаптировать.
+Source: Kaggle — CRM + Sales + Opportunities by Mursaleen Ameer (`innocentmfa`), Apache License 2.0. The dataset describes a fictional company's CRM.

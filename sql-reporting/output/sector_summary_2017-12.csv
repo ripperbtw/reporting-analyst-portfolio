@@ -1,0 +1,11 @@
+﻿sector,closed_deals,won_deals,won_revenue,win_rate_pct,avg_deal_size
+retail,143,108,236392.0,75.5,2188.81
+technolgy,108,85,173871.0,78.7,2045.54
+medical,85,65,139674.0,76.5,2148.83
+finance,50,42,128179.0,84.0,3051.88
+software,66,51,114083.0,77.3,2236.92
+marketing,52,40,92397.0,76.9,2309.93
+telecommunications,46,36,81085.0,78.3,2252.36
+entertainment,44,33,66529.0,75.0,2016.03
+services,32,27,52083.0,84.4,1929.0
+employment,25,24,47280.0,96.0,1970.0

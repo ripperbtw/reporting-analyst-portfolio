@@ -1,78 +1,51 @@
-# Excel: еженедельный и месячный дашборд продаж
+# CRM Sales Dashboard — Excel
 
-Учебный проект: собрать из сырой выгрузки CRM/ERP понятный отчёт для руководства и проверять цифры до отправки.
+An Excel reporting workbook built from the public Kaggle CRM Sales Opportunities dataset.
 
-**Файл:** [vetra-reporting-dashboard.xlsx](vetra-reporting-dashboard.xlsx) · **Превью:** [dashboard-preview.png](dashboard-preview.png)
+**Workbook:** [crm-sales-dashboard.xlsx](crm-sales-dashboard.xlsx)  
+**Preview:** [dashboard-preview.png](dashboard-preview.png) · [weekly-preview.png](weekly-preview.png) · [data-quality-preview.png](data-quality-preview.png)
 
-> Компания «Вектра» и все данные вымышлены; набор синтетический.
+## Workbook
 
-## Задача
-
-- Показать руководителю ключевые KPI месяца и сравнение с предыдущим месяцем.
-- Разложить выручку по неделям, регионам, категориям и менеджерам.
-- Сравнить факт с планом.
-- Не дать ошибочным строкам исказить отчёт: явно показать, что проверено, что исключено и как сходятся итоги.
-- Сделать отчёт, который можно обновлять при поступлении новых данных.
-
-## Что сделано
-
-Книга состоит из 7 листов:
-
-| Лист | Назначение |
+| Sheet | Content |
 |---|---|
-| **Дашборд** | 4 KPI-карточки, 3 диаграммы, таблица план-факта по менеджерам, ключевые наблюдения за ноябрь, предупреждение о качестве данных. Месяц выбирается в ячейке `H4` |
-| **Недельный_отчёт** | 17 полных календарных недель: выручка, заказы, средний чек, динамика WoW, среднее за 4 недели, доля отмен/возвратов; сверка недель с месяцами |
-| **Проверка_данных** | 12 формульных правил QA, сводка по количеству замечаний, примеры проблемных строк |
-| **Заказы** | 570 сырых строк, 14 исходных полей + служебные QA- и расчётные поля |
-| **План** | 32 цели: 4 месяца × 8 менеджеров |
-| **Справочники** | Регионы, статусы, менеджеры, категории, каналы, границы месяцев |
-| **Расчёт** | Формулы KPI, недельных корзин, регионов, категорий и менеджеров; используется диаграммами |
+| **Dashboard** | Four KPI cards, full-year line, three charts, manager table and metric definitions. Month selector in `H4`. |
+| **Weekly** | 43 complete Monday–Sunday weeks: won revenue, won/lost deals, win rate, average deal, week-over-week change, 4-week average and reconciliation. |
+| **Data_Quality** | Formula-driven checks on raw data and the treatment of each issue. |
+| **Opportunities** | 8,800 source rows plus derived columns for product, manager, office, account, sales cycle and close month. |
+| **Accounts / Products / Teams / Months** | Source lookup tables and reporting calendar. |
+| **Calc** | Formula engine used by the dashboard and weekly report. |
 
-## Как проверить логику
+## How to use it
 
-1. Откройте лист **Дашборд** и поменяйте месяц в жёлтой ячейке `H4` (например, на `2026-10`). KPI, диаграммы и таблица менеджеров пересчитаются.
-2. На листе **Расчёт** видны исходные формулы:
-   - выручка — `SUMIFS` по признанной выручке (`Заказы!Q`) и датам;
-   - доставленные заказы — `COUNTIFS` по `QA = OK`, статусу `Доставлен` и датам;
-   - средний чек — выручка / доставленные заказы;
-   - план — `SUMIFS` из листа `План`.
-3. На листе **Заказы** отфильтруйте столбец `QA: статус` по значению `Ошибка`. Формула в столбце `O` проверяет дубли, справочники, количество, цену, скидку, границы периода и хронологию дат. Ошибочные строки исключаются из `Q` («Признанная выручка»).
-4. На листе **Недельный_отчёт** в строке «Статус сверки» должно быть `OK`: сумма полных недель + дни вне полных недель равна выручке периода.
+1. Open the workbook and go to **Dashboard**.
+2. Choose a month in cell **H4** (`2017-03` … `2017-12`). KPI cards, office/product charts and the manager table update.
+3. **Weekly** shows complete calendar weeks only. The reconciliation block at the bottom confirms the full-year total.
+4. **Data_Quality** lists the real data issues: 1,480 rows use the label `GTXPro` instead of `GTX Pro`, 1,425 open opportunities have no account, and 500 Prospecting opportunities have no `engage_date`. Open deals lack close date/value by definition.
 
-## Что показывают данные
+## Key definitions
 
-Период 01.08–30.11.2026, срез 01.12.2026:
+- **Won revenue:** `close_value` for deals closed as `Won` in the selected close month.
+- **Win rate:** `Won / (Won + Lost)`.
+- **Average deal size:** won revenue divided by won deals.
+- **Sales cycle:** `close_date − engage_date` in days, when both dates exist.
 
-- 570 строк в источнике, 11 строк с критическими ошибками (1,9%), 559 валидных строк.
-- Выручка за период — **1 396 971,10 ₽**, доставлено **502** заказа.
-- Ноябрь: **341 441,95 ₽** (−25,2% к октябрю), **128** доставленных заказов, средний чек **2 667,52 ₽**, выполнение плана **89,6%**.
-- Снижение к октябрю дали офисная мебель и товары для кухни; бумага и расходники частично компенсировали падение.
-- Ноябрьский план выполнили 4 из 8 менеджеров.
-- 11 ошибочных строк исключены из KPI; два заказа «В пути» не входят в признанную выручку.
-- 17 полных недель: 1 342 543,70 ₽; дни вне полных недель: 54 427,40 ₽; расхождение 0,00 ₽.
+## Data quality and normalization
 
-## Формулы и приёмы
+- `GTXPro` → `GTX Pro`: all 1,480 affected rows are included in product reporting.
+- Missing account → `Unknown`: applies to open opportunities only; every closed deal has an account.
+- `Lost` deals have `close_value = 0`; open opportunities have no close date or value and are excluded from closed-deal KPIs.
+- Raw Kaggle files are stored unchanged in `../data/raw/`.
 
-- `SUMIFS`, `COUNTIFS`, `INDEX/MATCH`, `IFERROR`, `IF`, `OR`, `AND`, `ROUND`, `MIN`, `EDATE`, `DAY`.
-- Проверка данных (выпадающие списки), условное форматирование, цветовые шкалы-акценты, таблицы Excel.
-- Диаграммы: столбцы, горизонтальные бары, кольцевая; диаграммы связаны с листом `Расчёт`.
-- Сверка: недели + дни вне полных недель = месяцы; сумма регионов = сумма категорий = сумма менеджеров = итог.
+## Rebuild
 
-## Ограничения
-
-- Данные синтетические; ученический кейс не является отчётностью реальной компании.
-- Текстовые наблюдения внизу дашборда относятся к ноябрю 2026. При смене фильтра их нужно пересмотреть вручную.
-- Столбцы «Выручка по неделям месяца» на дашборде — 7-дневные интервалы от 1-го числа; последний интервал может быть короче. В листе «Недельный_отчёт» используются только полные календарные недели пн–вс.
-- Это не Power BI и не автоматическая загрузка из CRM: книга демонстрирует логику отчёта, формулы и контроль качества.
-
-## Как пересобрать
-
-Из корня репозитория:
+From the repository root:
 
 ```bash
 python -m pip install -r requirements.txt
-python data/generate_data.py
 python excel-report/build_workbook.py
 ```
 
-После сборки откройте файл в Excel или LibreOffice и пересчитайте формулы (`F9` / Ctrl+Alt+F9). Готовая книга в репозитории уже пересчитана.
+After rebuilding, open the workbook in Excel or LibreOffice to recalculate the formulas. The committed workbook is already recalculated.
+
+Source: Kaggle — CRM + Sales + Opportunities by Mursaleen Ameer (`innocentmfa`), Apache License 2.0. The dataset describes a fictional company's CRM.

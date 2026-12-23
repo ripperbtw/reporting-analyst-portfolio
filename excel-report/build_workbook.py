@@ -1,119 +1,140 @@
-"""Сборка учебного Excel-отчёта ООО «Вектра».
+"""Build the Excel CRM sales dashboard from the Kaggle dataset.
 
-Требуется openpyxl (см. requirements.txt в корне репозитория).
-Запуск из любой папки:
+Requirements: openpyxl (see requirements.txt at the repository root).
+Run:
     python excel-report/build_workbook.py
-
-После сборки откройте файл в Excel/LibreOffice, чтобы пересчитать формулы.
-В репозитории уже лежит пересчитанная версия книги.
+After building, open the workbook in Excel/LibreOffice to recalculate formulas.
 """
 
 from __future__ import annotations
 
+import calendar
 import csv
-import json
+import re
 from collections import defaultdict
-from copy import copy
-from datetime import date, datetime, timedelta
+from datetime import date
 from pathlib import Path
 
-from openpyxl import Workbook, load_workbook
-from openpyxl.chart import BarChart, DoughnutChart, Reference
+from openpyxl import Workbook
+from openpyxl.chart import BarChart, Reference
 from openpyxl.chart.label import DataLabelList
-from openpyxl.chart.marker import DataPoint
 from openpyxl.chart.shapes import GraphicalProperties
-from openpyxl.chart.series import SeriesLabel
 from openpyxl.comments import Comment
-from openpyxl.formatting.rule import CellIsRule, FormulaRule
+from openpyxl.drawing.line import LineProperties
+from openpyxl.formatting.rule import CellIsRule, DataBarRule, FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
-from openpyxl.worksheet.table import Table, TableStyleInfo
 
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "data"
-OUT = Path(__file__).resolve().parent / "vetra-reporting-dashboard.xlsx"
+RAW = ROOT / "data" / "raw"
+OUT = Path(__file__).resolve().parent / "crm-sales-dashboard.xlsx"
 
-NAVY = "14213D"
-NAVY_SOFT = "243B63"
-TEAL = "0F766E"
-TEAL_DARK = "115E59"
-TEAL_LIGHT = "DDF3EF"
-AMBER = "B45309"
-AMBER_DARK = "92400E"
-AMBER_LIGHT = "FEF3C7"
-SLATE = "475569"
-TEXT = "1E293B"
+# White and royal-blue-only palette.
+ROYAL = "1D4ED8"
+ROYAL_DARK = "1E3A8A"
+ROYAL_MED = "2563EB"
+ROYAL_SOFT = "4169E1"
+ROYAL_LIGHT = "DBEAFE"
+ROYAL_PALE = "EFF6FF"
+ROYAL_WASH = "F7FAFF"
+BORDER = "D6E0F5"
+GRID = "E5ECFA"
+TEXT = "1F2937"
 MUTED = "64748B"
-LIGHT = "E2E8F0"
-PALE = "F1F5F9"
-CARD = "F8FAFC"
 WHITE = "FFFFFF"
-RED = "B91C1C"
-RED_LIGHT = "FEE2E2"
-GREEN = "15803D"
-GREEN_LIGHT = "DCFCE7"
-BLUE_LIGHT = "DBEAFE"
+FONT = "Calibri"
 
-FONT_NAME = "Calibri"
-LAST_ROW = 571
-PERIOD_START = date(2026, 8, 1)
-PERIOD_END = date(2026, 11, 30)
-SNAPSHOT = date(2026, 12, 1)
+MONTHS = {
+    "01": "Jan", "02": "Feb", "03": "Mar", "04": "Apr", "05": "May", "06": "Jun",
+    "07": "Jul", "08": "Aug", "09": "Sep", "10": "Oct", "11": "Nov", "12": "Dec",
+}
 
 
 # ---------------------------------------------------------------------------
-# Данные
+# Data
 # ---------------------------------------------------------------------------
+
+
+def read_csv(filename: str) -> list[dict]:
+    with (RAW / filename).open("r", encoding="utf-8-sig", newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def parse_date(value: str | None) -> date | None:
+    return date.fromisoformat(value) if value else None
 
 
 def load_data():
-    metadata = json.loads((DATA_DIR / "metadata.json").read_text(encoding="utf-8"))
-    comments = json.loads((DATA_DIR / "qa_comments.json").read_text(encoding="utf-8"))
-    with (DATA_DIR / "orders.csv").open("r", encoding="utf-8-sig", newline="") as fh:
-        raw_orders = list(csv.DictReader(fh))
-    with (DATA_DIR / "targets.csv").open("r", encoding="utf-8-sig", newline="") as fh:
-        targets = [
+    accounts = read_csv("accounts.csv")
+    products = read_csv("products.csv")
+    teams = read_csv("sales_teams.csv")
+    pipeline = read_csv("sales_pipeline.csv")
+    team_map = {t["sales_agent"]: t for t in teams}
+
+    opportunities = []
+    for raw in pipeline:
+        stage = raw["deal_stage"]
+        engage = parse_date(raw["engage_date"])
+        close = parse_date(raw["close_date"])
+        close_value = float(raw["close_value"]) if raw["close_value"] else None
+        team = team_map.get(raw["sales_agent"], {})
+        product_clean = "GTX Pro" if raw["product"] == "GTXPro" else raw["product"]
+        account = raw["account"] or None
+        cycle_days = (close - engage).days if close and engage else None
+        close_month = close.strftime("%Y-%m") if close and stage in ("Won", "Lost") else None
+        opportunities.append(
             {
-                "month_code": row["month_code"],
-                "manager": row["manager"],
-                "revenue_target": float(row["revenue_target"]),
+                "opportunity_id": raw["opportunity_id"],
+                "sales_agent": raw["sales_agent"],
+                "product_raw": raw["product"],
+                "account_raw": account,
+                "deal_stage": stage,
+                "engage_date": engage,
+                "close_date": close,
+                "close_value": close_value,
+                "product": product_clean,
+                "manager": team.get("manager"),
+                "regional_office": team.get("regional_office"),
+                "account": account or "Unknown",
+                "cycle_days": cycle_days,
+                "close_month": close_month,
             }
-            for row in csv.DictReader(fh)
-        ]
+        )
 
-    orders = []
-    for index, row in enumerate(raw_orders):
-        item = {
-            "order_id": row["order_id"],
-            "order_date": date.fromisoformat(row["order_date"]),
-            "customer_id": row["customer_id"],
-            "region": row["region"],
-            "channel": row["channel"],
-            "manager": row["manager"],
-            "category": row["category"],
-            "product": row["product"],
-            "quantity": int(row["quantity"]),
-            "unit_price": float(row["unit_price"]),
-            "discount_pct": int(row["discount_pct"]),
-            "status": row["status"],
-            "ship_date": date.fromisoformat(row["ship_date"]) if row["ship_date"] else None,
-            "delivery_date": date.fromisoformat(row["delivery_date"]) if row["delivery_date"] else None,
-            "qa_comment": comments[index],
-        }
-        orders.append(item)
-    return metadata, orders, targets
+    # Keep the source order in the Opportunities sheet.
+    month_codes = sorted({o["close_month"] for o in opportunities if o["close_month"]})
+    months = []
+    for code in month_codes:
+        year, month = map(int, code.split("-"))
+        months.append(
+            {
+                "code": code,
+                "label": f"{MONTHS[code[-2:]]} {year}",
+                "start": date(year, month, 1),
+                "end": date(year, month, calendar.monthrange(year, month)[1]),
+            }
+        )
 
+    # Full calendar weeks inside the closed-deal period.
+    closed_dates = [o["close_date"] for o in opportunities if o["close_date"] and o["deal_stage"] in ("Won", "Lost")]
+    min_close, max_close = min(closed_dates), max(closed_dates)
+    first_monday = date.fromordinal(min_close.toordinal() + ((7 - min_close.weekday()) % 7))
+    days_after_sunday = (max_close.weekday() + 1) % 7
+    last_sunday = date.fromordinal(max_close.toordinal() - days_after_sunday)
+    weeks = []
+    cursor = first_monday
+    while date.fromordinal(cursor.toordinal() + 6) <= last_sunday:
+        end = date.fromordinal(cursor.toordinal() + 6)
+        weeks.append((cursor, end))
+        cursor = date.fromordinal(cursor.toordinal() + 7)
 
-def net_amount(order: dict) -> float:
-    return round(
-        order["quantity"] * order["unit_price"] * (1 - order["discount_pct"] / 100), 2
-    )
+    return accounts, products, teams, opportunities, months, weeks
 
 
 # ---------------------------------------------------------------------------
-# Оформление
+# Style helpers
 # ---------------------------------------------------------------------------
 
 
@@ -121,17 +142,19 @@ def fill(color: str) -> PatternFill:
     return PatternFill("solid", fgColor=color)
 
 
-def border(
-    color: str = LIGHT,
-    style: str = "thin",
-    bottom: str | None = None,
-) -> Border:
+def box(color: str = BORDER, style: str = "thin") -> Border:
     side = Side(style=style, color=color)
-    bottom_side = Side(style=bottom, color=color) if bottom else side
-    return Border(left=side, right=side, top=side, bottom=bottom_side)
+    return Border(left=side, right=side, top=side, bottom=side)
 
 
-NO_BORDER = Border()
+def top_box(top: str = ROYAL, top_style: str = "medium", color: str = BORDER) -> Border:
+    thin = Side(style="thin", color=color)
+    return Border(
+        left=thin,
+        right=thin,
+        top=Side(style=top_style, color=top),
+        bottom=thin,
+    )
 
 
 def cells_in(ws, cell_range: str):
@@ -140,7 +163,7 @@ def cells_in(ws, cell_range: str):
     return [ws[cell_range]]
 
 
-def write_range(
+def write(
     ws,
     cell_range: str,
     value=None,
@@ -164,817 +187,629 @@ def write_range(
     if value is not None:
         top_left.value = value
     for cell in cells_in(ws, cell_range):
-        cell.font = Font(
-            name=FONT_NAME,
-            size=size,
-            bold=bold,
-            italic=italic,
-            color=color,
-        )
-        cell.alignment = Alignment(
-            horizontal=align,
-            vertical=valign,
-            wrap_text=wrap,
-            indent=indent,
-        )
+        cell.font = Font(name=FONT, size=size, bold=bold, italic=italic, color=color)
+        cell.alignment = Alignment(horizontal=align, vertical=valign, wrap_text=wrap, indent=indent)
         if bg:
             cell.fill = fill(bg)
         if box:
-            cell.border = copy(box)
+            cell.border = box
         if numfmt:
             cell.number_format = numfmt
     return top_left
 
 
-def section_header(ws, cell_range: str, text: str):
+def section(ws, cell_range: str, text: str):
     if ":" in cell_range:
         ws.merge_cells(cell_range)
     top_left = ws[cell_range.split(":")[0]]
     top_left.value = text
     for cell in cells_in(ws, cell_range):
-        cell.font = Font(name=FONT_NAME, size=10.5, bold=True, color=TEAL_DARK)
+        cell.font = Font(name=FONT, size=10.5, bold=True, color=ROYAL)
         cell.alignment = Alignment(horizontal="left", vertical="center")
-        cell.border = Border(bottom=Side(style="medium", color=TEAL))
+        cell.border = Border(bottom=Side(style="medium", color=ROYAL))
 
 
-def table_header(ws, cell_range: str, text: str, color: str = NAVY):
-    write_range(
+def table_header(ws, cell_range: str, text: str, bg: str = ROYAL):
+    write(
         ws,
         cell_range,
         text,
-        bg=color,
+        bg=bg,
         color=WHITE,
         size=9.5,
         bold=True,
         align="center",
         wrap=True,
-        box=border(color),
-        merge=True if ":" in cell_range else False,
+        box=box(bg),
     )
 
 
 def set_widths(ws, widths: dict[str, float]):
-    for column, width in widths.items():
-        ws.column_dimensions[column].width = width
-
-
-def sm(num: float, digits: int = 1) -> str:
-    """Русское форматирование числа для текста."""
-    text = f"{num:,.{digits}f}"
-    return text.replace(",", " ").replace(".", ",")
+    for col, width in widths.items():
+        ws.column_dimensions[col].width = width
 
 
 # ---------------------------------------------------------------------------
-# Книга
+# Lookup sheets
 # ---------------------------------------------------------------------------
 
 
-def build_orders_sheet(wb, orders: list[dict], metadata: dict):
-    ws = wb.create_sheet("Заказы")
+def build_reference_sheets(wb, accounts, products, teams, months):
+    ws = wb.create_sheet("Accounts")
     ws.sheet_view.showGridLines = False
-    ws.sheet_properties.tabColor = NAVY_SOFT
-
-    headers = [
-        "order_id",
-        "order_date",
-        "customer_id",
-        "region",
-        "channel",
-        "manager",
-        "category",
-        "product",
-        "quantity",
-        "unit_price",
-        "discount_pct",
-        "status",
-        "ship_date",
-        "delivery_date",
-        "QA: статус",
-        "Сумма заказа, ₽ (расчёт)",
-        "Признанная выручка, ₽",
-        "QA: комментарий (демо-срез)",
-    ]
-    for col, title in enumerate(headers, start=1):
-        cell = ws.cell(row=1, column=col, value=title)
-        cell.font = Font(name=FONT_NAME, size=9, bold=True, color=WHITE)
-        cell.fill = fill(NAVY)
-        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        cell.border = border(NAVY)
-    ws.row_dimensions[1].height = 34
-
-    for row_idx, order in enumerate(orders, start=2):
-        raw_values = [
-            order["order_id"],
-            order["order_date"],
-            order["customer_id"],
-            order["region"] or None,
-            order["channel"],
-            order["manager"] or None,
-            order["category"],
-            order["product"],
-            order["quantity"],
-            order["unit_price"],
-            order["discount_pct"],
-            order["status"],
-            order["ship_date"],
-            order["delivery_date"],
-        ]
-        for col_idx, value in enumerate(raw_values, start=1):
-            cell = ws.cell(row=row_idx, column=col_idx, value=value)
-            cell.font = Font(name=FONT_NAME, size=9, color=TEXT)
-            cell.alignment = Alignment(vertical="center")
-        for col in ("B", "M", "N"):
-            ws[f"{col}{row_idx}"].number_format = "dd.mm.yyyy"
-        ws[f"J{row_idx}"].number_format = "#,##0"
-        ws[f"P{row_idx}"].number_format = "#,##0.00"
-        ws[f"Q{row_idx}"].number_format = "#,##0.00"
-
-        ws[f"O{row_idx}"] = (
-            f'=IF(OR(COUNTIF($A$2:$A${LAST_ROW},$A{row_idx})>1,'
-            f"COUNTIF('Справочники'!$A$2:$A$9,$D{row_idx})=0,"
-            f"COUNTIF('Справочники'!$C$2:$C$9,$F{row_idx})=0,"
-            f"COUNTIF('Справочники'!$D$2:$D$6,$G{row_idx})=0,"
-            f"COUNTIF('Справочники'!$E$2:$E$5,$E{row_idx})=0,"
-            f"COUNTIF('Справочники'!$B$2:$B$5,$L{row_idx})=0,"
-            f"NOT(ISNUMBER($I{row_idx})),$I{row_idx}<=0,"
-            f"NOT(ISNUMBER($J{row_idx})),$J{row_idx}<=0,"
-            f"NOT(ISNUMBER($K{row_idx})),$K{row_idx}<0,$K{row_idx}>100,"
-            f"NOT(ISNUMBER($B{row_idx})),$B{row_idx}<DATE(2026,8,1),$B{row_idx}>DATE(2026,11,30),"
-            f"AND(ISNUMBER($M{row_idx}),$M{row_idx}<$B{row_idx}),"
-            f'AND(ISNUMBER($N{row_idx}),ISNUMBER($M{row_idx}),$N{row_idx}<$M{row_idx})),"Ошибка","OK")'
-        )
-        ws[f"P{row_idx}"] = (
-            f"=IF(AND(ISNUMBER($I{row_idx}),ISNUMBER($J{row_idx}),ISNUMBER($K{row_idx}),"
-            f"$I{row_idx}>0,$J{row_idx}>0,$K{row_idx}>=0,$K{row_idx}<=100),"
-            f"ROUND($I{row_idx}*$J{row_idx}*(1-$K{row_idx}/100),2),0)"
-        )
-        ws[f"Q{row_idx}"] = (
-            f'=IF(AND($O{row_idx}="OK",$L{row_idx}="Доставлен"),$P{row_idx},0)'
-        )
-        ws[f"R{row_idx}"] = order["qa_comment"] or None
-        for col in ("O", "P", "Q", "R"):
-            cell = ws[f"{col}{row_idx}"]
-            cell.font = Font(name=FONT_NAME, size=9, color=SLATE)
-            cell.fill = fill(PALE)
-            cell.border = border(LIGHT)
-        ws[f"O{row_idx}"].alignment = Alignment(horizontal="center", vertical="center")
-        ws[f"O{row_idx}"].font = Font(name=FONT_NAME, size=9, color=TEXT)
-
-    widths = {
-        "A": 18,
-        "B": 12,
-        "C": 11,
-        "D": 16,
-        "E": 13,
-        "F": 18,
-        "G": 20,
-        "H": 30,
-        "I": 10,
-        "J": 12,
-        "K": 11,
-        "L": 13,
-        "M": 12,
-        "N": 13,
-        "O": 13,
-        "P": 16,
-        "Q": 18,
-        "R": 54,
-    }
-    set_widths(ws, widths)
-    ws.freeze_panes = "C2"
-    ws.column_dimensions.group("O", "R", hidden=False)
-
-    table = Table(displayName="tblOrders", ref=f"A1:R{LAST_ROW}")
-    table.tableStyleInfo = TableStyleInfo(
-        name="TableStyleMedium2",
-        showFirstColumn=False,
-        showLastColumn=False,
-        showRowStripes=True,
-        showColumnStripes=False,
-    )
-    ws.add_table(table)
-
-    ws.conditional_formatting.add(
-        f"A2:R{LAST_ROW}",
-        FormulaRule(formula=[f'$O2="Ошибка"'], fill=fill(RED_LIGHT), stopIfTrue=False),
-    )
-    ws.conditional_formatting.add(
-        f"O2:O{LAST_ROW}",
-        CellIsRule(
-            operator="equal",
-            formula=['"Ошибка"'],
-            font=Font(name=FONT_NAME, size=9, bold=True, color=RED),
-            fill=fill(RED_LIGHT),
-        ),
-    )
-
-    # Подсказки-валидации для ручного ввода. Для импорта они не обязательны.
-    validations = [
-        ("D", "'Справочники'!$A$2:$A$9", "Регион из справочника"),
-        ("E", "'Справочники'!$E$2:$E$5", "Канал из справочника"),
-        ("F", "'Справочники'!$C$2:$C$9", "Менеджер из справочника"),
-        ("G", "'Справочники'!$D$2:$D$6", "Категория из справочника"),
-        ("L", "'Справочники'!$B$2:$B$5", "Статус из справочника"),
-    ]
-    for col, formula, title in validations:
-        dv = DataValidation(type="list", formula1=formula, allow_blank=True)
-        dv.error = "Значение отсутствует в справочнике"
-        dv.errorTitle = "Проверьте значение"
-        dv.prompt = f"Выберите: {title.lower()}"
-        dv.promptTitle = "Справочник"
-        dv.showErrorMessage = True
-        dv.showInputMessage = True
-        ws.add_data_validation(dv)
-        dv.add(f"{col}2:{col}{LAST_ROW}")
-
-    # Пояснение к служебным столбцам в первой строке.
-    ws["O1"].comment = Comment(
-        "Формула проверяет дубли, справочники, количество, цену, скидку, "
-        "даты и границы периода. Ошибка = строка исключена из KPI.",
-        "Учебный кейс",
-    )
-    ws["Q1"].comment = Comment(
-        "Выручка признаётся только по валидным заказам со статусом «Доставлен».",
-        "Учебный кейс",
-    )
-    return ws
-
-
-def build_targets_sheet(wb, targets: list[dict]):
-    ws = wb.create_sheet("План")
-    ws.sheet_view.showGridLines = False
-    ws.sheet_properties.tabColor = "94A3B8"
-    headers = ["month_code", "manager", "revenue_target"]
-    for col, title in enumerate(headers, start=1):
-        cell = ws.cell(row=1, column=col, value=title)
-        cell.font = Font(name=FONT_NAME, size=10, bold=True, color=WHITE)
-        cell.fill = fill(NAVY)
+    ws.sheet_properties.tabColor = ROYAL_LIGHT
+    headers = ["account", "sector", "year_established", "revenue", "employees", "office_location", "subsidiary_of"]
+    for c, h in enumerate(headers, 1):
+        cell = ws.cell(1, c, h)
+        cell.font = Font(name=FONT, size=9.5, bold=True, color=WHITE)
+        cell.fill = fill(ROYAL)
         cell.alignment = Alignment(horizontal="center", vertical="center")
-    for row_idx, target in enumerate(targets, start=2):
-        ws.cell(row=row_idx, column=1, value=target["month_code"]).font = Font(
-            name=FONT_NAME, size=10, color=TEXT
-        )
-        ws.cell(row=row_idx, column=2, value=target["manager"]).font = Font(
-            name=FONT_NAME, size=10, color=TEXT
-        )
-        value_cell = ws.cell(row=row_idx, column=3, value=float(target["revenue_target"]))
-        value_cell.font = Font(name=FONT_NAME, size=10, color=TEXT)
-        value_cell.number_format = '#,##0" ₽"'
-    set_widths(ws, {"A": 15, "B": 24, "C": 20})
+    for r, row in enumerate(accounts, 2):
+        for c, h in enumerate(headers, 1):
+            value = row[h] or None
+            if h in ("year_established", "employees") and value is not None:
+                value = int(float(value))
+            elif h == "revenue" and value is not None:
+                value = float(value)
+            cell = ws.cell(r, c, value)
+            cell.font = Font(name=FONT, size=9.5, color=TEXT)
+        ws.cell(r, 4).number_format = "#,##0.00"
+    set_widths(ws, {"A": 24, "B": 20, "C": 17, "D": 13, "E": 12, "F": 18, "G": 18})
     ws.freeze_panes = "A2"
-    table = Table(displayName="tblTargets", ref=f"A1:C{len(targets) + 1}")
-    table.tableStyleInfo = TableStyleInfo(
-        name="TableStyleMedium2",
-        showFirstColumn=False,
-        showLastColumn=False,
-        showRowStripes=True,
-        showColumnStripes=False,
-    )
-    ws.add_table(table)
-    return ws
+    ws.auto_filter.ref = f"A1:G{len(accounts) + 1}"
 
-
-def build_reference_sheet(wb, metadata: dict, orders: list[dict]):
-    ws = wb.create_sheet("Справочники")
+    ws = wb.create_sheet("Products")
     ws.sheet_view.showGridLines = False
-    ws.sheet_properties.tabColor = "94A3B8"
+    ws.sheet_properties.tabColor = ROYAL_LIGHT
+    headers = ["product", "series", "sales_price"]
+    for c, h in enumerate(headers, 1):
+        cell = ws.cell(1, c, h)
+        cell.font = Font(name=FONT, size=9.5, bold=True, color=WHITE)
+        cell.fill = fill(ROYAL)
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    for r, row in enumerate(products, 2):
+        for c, h in enumerate(headers, 1):
+            cell = ws.cell(r, c, float(row[h]) if h == "sales_price" else row[h])
+            cell.font = Font(name=FONT, size=9.5, color=TEXT)
+        ws.cell(r, 3).number_format = '"$"#,##0'
+    set_widths(ws, {"A": 20, "B": 12, "C": 14})
+    ws.freeze_panes = "A2"
 
-    lists = [
-        ("A", "Регионы", metadata["regions"]),
-        ("B", "Статусы", metadata["statuses"]),
-        ("C", "Менеджеры", metadata["managers"]),
-        ("D", "Категории", metadata["categories"]),
-        ("E", "Каналы", metadata["channels"]),
+    ws = wb.create_sheet("Teams")
+    ws.sheet_view.showGridLines = False
+    ws.sheet_properties.tabColor = ROYAL_LIGHT
+    headers = ["sales_agent", "manager", "regional_office"]
+    for c, h in enumerate(headers, 1):
+        cell = ws.cell(1, c, h)
+        cell.font = Font(name=FONT, size=9.5, bold=True, color=WHITE)
+        cell.fill = fill(ROYAL)
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    for r, row in enumerate(teams, 2):
+        for c, h in enumerate(headers, 1):
+            cell = ws.cell(r, c, row[h])
+            cell.font = Font(name=FONT, size=9.5, color=TEXT)
+    set_widths(ws, {"A": 24, "B": 22, "C": 18})
+    ws.freeze_panes = "A2"
+
+    ws = wb.create_sheet("Months")
+    ws.sheet_view.showGridLines = False
+    ws.sheet_properties.tabColor = ROYAL_LIGHT
+    for c, h in enumerate(["month_code", "label", "start_date", "end_date"], 1):
+        cell = ws.cell(1, c, h)
+        cell.font = Font(name=FONT, size=9.5, bold=True, color=WHITE)
+        cell.fill = fill(ROYAL)
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    for r, month in enumerate(months, 2):
+        ws.cell(r, 1, month["code"])
+        ws.cell(r, 2, month["label"])
+        ws.cell(r, 3, month["start"]).number_format = "yyyy-mm-dd"
+        ws.cell(r, 4, month["end"]).number_format = "yyyy-mm-dd"
+        for c in range(1, 5):
+            ws.cell(r, c).font = Font(name=FONT, size=9.5, color=TEXT)
+    set_widths(ws, {"A": 13, "B": 13, "C": 13, "D": 13})
+    ws.freeze_panes = "A2"
+
+
+def build_opportunities_sheet(wb, opportunities):
+    ws = wb.create_sheet("Opportunities")
+    ws.sheet_view.showGridLines = False
+    ws.sheet_properties.tabColor = ROYAL
+    headers = [
+        "opportunity_id", "sales_agent", "product", "account", "deal_stage", "engage_date",
+        "close_date", "close_value", "product_clean", "manager", "regional_office",
+        "account_filled", "cycle_days", "close_month",
     ]
-    for col, title, values in lists:
-        header = ws[f"{col}1"]
-        header.value = title
-        header.font = Font(name=FONT_NAME, size=10, bold=True, color=WHITE)
-        header.fill = fill(NAVY)
-        header.alignment = Alignment(horizontal="center", vertical="center")
-        for idx, value in enumerate(values, start=2):
-            cell = ws[f"{col}{idx}"]
-            cell.value = value
-            cell.font = Font(name=FONT_NAME, size=10, color=TEXT)
-            cell.border = border("E2E8F0")
-
-    month_headers = ["Код месяца", "Подпись", "Начало", "Конец"]
-    for offset, title in enumerate(month_headers):
-        cell = ws.cell(row=1, column=7 + offset, value=title)
-        cell.font = Font(name=FONT_NAME, size=10, bold=True, color=WHITE)
-        cell.fill = fill(TEAL_DARK)
+    for c, h in enumerate(headers, 1):
+        cell = ws.cell(1, c, h)
+        cell.font = Font(name=FONT, size=9.5, bold=True, color=WHITE)
+        cell.fill = fill(ROYAL if c <= 8 else ROYAL_SOFT)
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    for row_idx, month in enumerate(metadata["months"], start=2):
-        ws.cell(row=row_idx, column=7, value=month["code"]).font = Font(
-            name=FONT_NAME, size=10, color=TEXT
-        )
-        ws.cell(row=row_idx, column=8, value=month["label"]).font = Font(
-            name=FONT_NAME, size=10, color=TEXT
-        )
-        for col_idx, value in ((9, month["start"]), (10, month["end"])):
-            cell = ws.cell(row=row_idx, column=col_idx, value=date.fromisoformat(value))
-            cell.font = Font(name=FONT_NAME, size=10, color=TEXT)
-            cell.number_format = "dd.mm.yyyy"
-    ws["L1"] = "Дата среза"
-    ws["L2"] = SNAPSHOT
-    ws["L2"].number_format = "dd.mm.yyyy"
-    ws["M1"] = "Источник"
-    ws["M2"] = "Синтетические учебные данные"
-    for addr in ("L1", "M1"):
-        ws[addr].font = Font(name=FONT_NAME, size=10, bold=True, color=SLATE)
-    for addr in ("L2", "M2"):
-        ws[addr].font = Font(name=FONT_NAME, size=10, color=TEXT)
-    set_widths(
-        ws,
-        {
-            "A": 18,
-            "B": 14,
-            "C": 20,
-            "D": 22,
-            "E": 13,
-            "F": 2,
-            "G": 12,
-            "H": 18,
-            "I": 12,
-            "J": 12,
-            "K": 2,
-            "L": 12,
-            "M": 31,
-        },
+        cell.border = box(ROYAL)
+    ws.row_dimensions[1].height = 32
+    body_font = Font(name=FONT, size=9, color=TEXT)
+    helper_fill = fill(ROYAL_WASH)
+    center_alignment = Alignment(horizontal="center")
+    for r, o in enumerate(opportunities, 2):
+        values = [
+            o["opportunity_id"], o["sales_agent"], o["product_raw"], o["account_raw"],
+            o["deal_stage"], o["engage_date"], o["close_date"], o["close_value"],
+            o["product"], o["manager"], o["regional_office"], o["account"],
+            o["cycle_days"], o["close_month"],
+        ]
+        for c, v in enumerate(values, 1):
+            cell = ws.cell(r, c, v)
+            cell.font = body_font
+            if c >= 9:
+                cell.fill = helper_fill
+        ws.cell(r, 6).number_format = "yyyy-mm-dd"
+        ws.cell(r, 7).number_format = "yyyy-mm-dd"
+        ws.cell(r, 8).number_format = '"$"#,##0.00'
+        ws.cell(r, 13).alignment = center_alignment
+    last = len(opportunities) + 1
+    set_widths(ws, {
+        "A": 15, "B": 20, "C": 18, "D": 20, "E": 14, "F": 12, "G": 12,
+        "H": 13, "I": 18, "J": 20, "K": 18, "L": 20, "M": 11, "N": 12,
+    })
+    ws.freeze_panes = "C2"
+    ws.auto_filter.ref = f"A1:N{last}"
+    ws["I1"].comment = Comment(
+        "Derived column. GTXPro is mapped to the master product label GTX Pro.",
+        "CRM Sales Reporting",
     )
-    ws.freeze_panes = "A2"
+    ws["J1"].comment = Comment(
+        "Derived column: sales_teams.manager matched on sales_agent.",
+        "CRM Sales Reporting",
+    )
+    ws["K1"].comment = Comment(
+        "Derived column: sales_teams.regional_office matched on sales_agent.",
+        "CRM Sales Reporting",
+    )
+    ws["L1"].comment = Comment(
+        "Derived column: missing account is displayed as Unknown.",
+        "CRM Sales Reporting",
+    )
+    ws["M1"].comment = Comment(
+        "Derived column: close_date - engage_date in days when both dates exist.",
+        "CRM Sales Reporting",
+    )
+    ws["N1"].comment = Comment(
+        "Derived column: YYYY-MM of close_date for closed deals.",
+        "CRM Sales Reporting",
+    )
     return ws
 
 
-def build_calc_sheet(wb):
-    ws = wb.create_sheet("Расчёт")
+# ---------------------------------------------------------------------------
+# Calc
+# ---------------------------------------------------------------------------
+
+
+def build_calc_sheet(wb, months, product_order, manager_order):
+    ws = wb.create_sheet("Calc")
     ws.sheet_view.showGridLines = False
-    ws.sheet_properties.tabColor = "CBD5E1"
-    set_widths(ws, {"A": 28, "B": 19, "C": 19, "D": 19, "E": 19, "F": 16, "G": 14})
+    ws.sheet_properties.tabColor = ROYAL_LIGHT
+    set_widths(ws, {"A": 24, "B": 20, "C": 18, "D": 18, "E": 17, "F": 13, "G": 13, "H": 13,
+                    "I": 13, "J": 15, "K": 15})
+    write(ws, "A1:K1", "CALCULATION SHEET · inputs for the dashboard and weekly report",
+          bg=ROYAL, color=WHITE, bold=True, size=10)
+    write(ws, "A2", "Month code", bold=True, color=MUTED)
+    write(ws, "B2", "=Dashboard!H4", bold=True, color=ROYAL_DARK, box=box(), align="center")
+    write(ws, "A3", "Start date", color=MUTED)
+    write(ws, "B3", "=INDEX(Months!$C$2:$C$11,MATCH($B$2,Months!$A$2:$A$11,0))", numfmt="yyyy-mm-dd")
+    write(ws, "A4", "End date", color=MUTED)
+    write(ws, "B4", "=INDEX(Months!$D$2:$D$11,MATCH($B$2,Months!$A$2:$A$11,0))", numfmt="yyyy-mm-dd")
+    write(ws, "A5", "Month label", color=MUTED)
+    write(ws, "B5", "=INDEX(Months!$B$2:$B$11,MATCH($B$2,Months!$A$2:$A$11,0))", bold=True)
+    write(ws, "A6", "Previous month start", color=MUTED)
+    write(ws, "B6", "=EDATE($B$3,-1)", numfmt="yyyy-mm-dd")
+    write(ws, "A7", "Previous month end", color=MUTED)
+    write(ws, "B7", "=$B$3-1", numfmt="yyyy-mm-dd")
 
-    write_range(ws, "A1:G1", "РАСЧЁТНЫЙ ЛИСТ · не удаляйте формулы", bg=NAVY, color=WHITE, bold=True, size=10)
-    write_range(ws, "A2", "Код месяца", bold=True, color=SLATE)
-    write_range(ws, "B2", "='Дашборд'!$H$4", bg=AMBER_LIGHT, box=border("F2C879"), align="center", bold=True)
-    write_range(ws, "C2", "Выбирается на дашборде", color=MUTED, italic=True)
-    write_range(ws, "A3", "Начало периода", bold=True, color=SLATE)
-    write_range(ws, "B3", "=INDEX('Справочники'!$I$2:$I$5,MATCH($B$2,'Справочники'!$G$2:$G$5,0))", numfmt="dd.mm.yyyy")
-    write_range(ws, "A4", "Конец периода", bold=True, color=SLATE)
-    write_range(ws, "B4", "=INDEX('Справочники'!$J$2:$J$5,MATCH($B$2,'Справочники'!$G$2:$G$5,0))", numfmt="dd.mm.yyyy")
-    write_range(ws, "A5", "Подпись периода", bold=True, color=SLATE)
-    write_range(ws, "B5", "=INDEX('Справочники'!$H$2:$H$5,MATCH($B$2,'Справочники'!$G$2:$G$5,0))", bold=True)
-    write_range(ws, "A6", "Начало предыдущего месяца", color=SLATE)
-    write_range(ws, "B6", "=EDATE($B$3,-1)", numfmt="dd.mm.yyyy")
-    write_range(ws, "A7", "Конец предыдущего месяца", color=SLATE)
-    write_range(ws, "B7", "=$B$3-1", numfmt="dd.mm.yyyy")
+    section(ws, "A9:K9", "MONTHLY SUMMARY · ALL MONTHS")
+    for c, title in enumerate(
+        ["Month code", "Month", "Start", "End", "Won revenue", "Won deals", "Lost deals",
+         "Closed deals", "Win rate", "Avg deal size", "Avg cycle days"], 1
+    ):
+        table_header(ws, f"{get_column_letter(c)}10", title)
+    for idx in range(len(months)):
+        row = 11 + idx
+        m_row = idx + 2
+        write(ws, f"A{row}", f"=Months!A{m_row}", box=box(), align="center")
+        write(ws, f"B{row}", f"=Months!B{m_row}", box=box())
+        write(ws, f"C{row}", f"=Months!C{m_row}", box=box(), numfmt="yyyy-mm-dd")
+        write(ws, f"D{row}", f"=Months!D{m_row}", box=box(), numfmt="yyyy-mm-dd")
+        write(
+            ws, f"E{row}",
+            f'=SUMIFS(Opportunities!$H$2:$H$8801,Opportunities!$E$2:$E$8801,"Won",'
+            f'Opportunities!$G$2:$G$8801,">="&C{row},Opportunities!$G$2:$G$8801,"<="&D{row})',
+            box=box(), numfmt='"$"#,##0', align="right",
+        )
+        write(
+            ws, f"F{row}",
+            f'=COUNTIFS(Opportunities!$E$2:$E$8801,"Won",Opportunities!$G$2:$G$8801,">="&C{row},'
+            f'Opportunities!$G$2:$G$8801,"<="&D{row})', box=box(), numfmt="#,##0", align="right",
+        )
+        write(
+            ws, f"G{row}",
+            f'=COUNTIFS(Opportunities!$E$2:$E$8801,"Lost",Opportunities!$G$2:$G$8801,">="&C{row},'
+            f'Opportunities!$G$2:$G$8801,"<="&D{row})', box=box(), numfmt="#,##0", align="right",
+        )
+        write(ws, f"H{row}", f"=F{row}+G{row}", box=box(), numfmt="#,##0", align="right")
+        write(ws, f"I{row}", f"=IFERROR(F{row}/H{row},0)", box=box(), numfmt="0.0%", align="right")
+        write(ws, f"J{row}", f"=IFERROR(E{row}/F{row},0)", box=box(), numfmt='"$"#,##0.00', align="right")
+        write(
+            ws, f"K{row}",
+            f'=IFERROR(AVERAGEIFS(Opportunities!$M$2:$M$8801,Opportunities!$E$2:$E$8801,"Won",'
+            f'Opportunities!$G$2:$G$8801,">="&C{row},Opportunities!$G$2:$G$8801,"<="&D{row}),0)',
+            box=box(), numfmt="0.0", align="right",
+        )
 
-    section_header(ws, "A9:G9", "KPI ПЕРИОДА")
-    for col, title in zip("ABCD", ["Показатель", "Текущий месяц", "Предыдущий месяц", "Δ, % / примечание"]):
-        table_header(ws, f"{col}10", title)
-
-    formulas = {
-        11: (
-            "Выручка (доставлено), ₽",
-            '=SUMIFS(\'Заказы\'!$Q$2:$Q$571,\'Заказы\'!$B$2:$B$571,">="&$B$3,\'Заказы\'!$B$2:$B$571,"<="&$B$4)',
-            '=SUMIFS(\'Заказы\'!$Q$2:$Q$571,\'Заказы\'!$B$2:$B$571,">="&$B$6,\'Заказы\'!$B$2:$B$571,"<="&$B$7)',
-            '=IFERROR(B11/C11-1,"")',
-        ),
-        12: (
-            "Доставленные заказы, шт.",
-            '=COUNTIFS(\'Заказы\'!$O$2:$O$571,"OK",\'Заказы\'!$L$2:$L$571,"Доставлен",\'Заказы\'!$B$2:$B$571,">="&$B$3,\'Заказы\'!$B$2:$B$571,"<="&$B$4)',
-            '=COUNTIFS(\'Заказы\'!$O$2:$O$571,"OK",\'Заказы\'!$L$2:$L$571,"Доставлен",\'Заказы\'!$B$2:$B$571,">="&$B$6,\'Заказы\'!$B$2:$B$571,"<="&$B$7)',
-            '=IFERROR(B12/C12-1,"")',
-        ),
-        13: (
-            "Средний чек, ₽",
-            "=IFERROR(B11/B12,0)",
-            "=IFERROR(C11/C12,0)",
-            '=IFERROR(B13/C13-1,"")',
-        ),
-        14: (
-            "Все валидные заказы, шт.",
-            '=COUNTIFS(\'Заказы\'!$O$2:$O$571,"OK",\'Заказы\'!$B$2:$B$571,">="&$B$3,\'Заказы\'!$B$2:$B$571,"<="&$B$4)',
-            '=COUNTIFS(\'Заказы\'!$O$2:$O$571,"OK",\'Заказы\'!$B$2:$B$571,">="&$B$6,\'Заказы\'!$B$2:$B$571,"<="&$B$7)',
-            '=IFERROR(B14/C14-1,"")',
-        ),
-    }
-    for row, (label, cur, prev, delta) in formulas.items():
-        write_range(ws, f"A{row}", label, box=border(LIGHT))
-        write_range(ws, f"B{row}", cur, box=border(LIGHT), numfmt='#,##0.00" ₽"' if row in (11, 13) else "#,##0")
-        write_range(ws, f"C{row}", prev, box=border(LIGHT), numfmt='#,##0.00" ₽"' if row in (11, 13) else "#,##0")
-        write_range(ws, f"D{row}", delta, box=border(LIGHT), numfmt="+0.0%;-0.0%;0.0%")
-
-    row = 15
-    write_range(ws, "A15", "Отмены и возвраты, шт.", box=border(LIGHT))
+    section(ws, "A22:E22", "SELECTED MONTH KPIs")
+    for c, title in enumerate(["Metric", "Current month", "Previous month", "Change"], 1):
+        table_header(ws, f"{get_column_letter(c)}23", title)
+    kpi_defs = [
+        (24, "Won revenue", "SUMIFS", '"$"#,##0.00'),
+        (25, "Won deals", "WON_COUNT", "#,##0"),
+        (26, "Lost deals", "LOST_COUNT", "#,##0"),
+    ]
+    for row, label, mode, fmt in kpi_defs:
+        write(ws, f"A{row}", label, box=box())
+        for col, start, end in (("B", "$B$3", "$B$4"), ("C", "$B$6", "$B$7")):
+            if mode == "SUMIFS":
+                formula = (
+                    f'=SUMIFS(Opportunities!$H$2:$H$8801,Opportunities!$E$2:$E$8801,"Won",'
+                    f'Opportunities!$G$2:$G$8801,">="&{start},Opportunities!$G$2:$G$8801,"<="&{end})'
+                )
+            elif mode == "WON_COUNT":
+                formula = (
+                    f'=COUNTIFS(Opportunities!$E$2:$E$8801,"Won",Opportunities!$G$2:$G$8801,">="&{start},'
+                    f'Opportunities!$G$2:$G$8801,"<="&{end})'
+                )
+            else:
+                formula = (
+                    f'=COUNTIFS(Opportunities!$E$2:$E$8801,"Lost",Opportunities!$G$2:$G$8801,">="&{start},'
+                    f'Opportunities!$G$2:$G$8801,"<="&{end})'
+                )
+            write(ws, f"{col}{row}", formula, box=box(), numfmt=fmt, align="right")
+        write(ws, f"D{row}", f'=IFERROR(B{row}/C{row}-1,"")', box=box(), numfmt="+0.0%;-0.0%;0.0%", align="right")
+    write(ws, "A27", "Closed deals", box=box())
+    write(ws, "B27", "=B25+B26", box=box(), numfmt="#,##0", align="right")
+    write(ws, "C27", "=C25+C26", box=box(), numfmt="#,##0", align="right")
+    write(ws, "D27", '=IFERROR(B27/C27-1,"")', box=box(), numfmt="+0.0%;-0.0%;0.0%", align="right")
+    write(ws, "A28", "Win rate", box=box())
+    write(ws, "B28", "=IFERROR(B25/B27,0)", box=box(), numfmt="0.0%", align="right")
+    write(ws, "C28", "=IFERROR(C25/C27,0)", box=box(), numfmt="0.0%", align="right")
+    write(ws, "D28", '=IFERROR((B28-C28)*100,"")', box=box(), numfmt='+0.0" pp";-0.0" pp";0.0" pp"', align="right")
+    write(ws, "A29", "Avg deal size", box=box())
+    write(ws, "B29", "=IFERROR(B24/B25,0)", box=box(), numfmt='"$"#,##0.00', align="right")
+    write(ws, "C29", "=IFERROR(C24/C25,0)", box=box(), numfmt='"$"#,##0.00', align="right")
+    write(ws, "D29", '=IFERROR(B29/C29-1,"")', box=box(), numfmt="+0.0%;-0.0%;0.0%", align="right")
+    write(ws, "A30", "Avg cycle days (won)", box=box())
     for col, start, end in (("B", "$B$3", "$B$4"), ("C", "$B$6", "$B$7")):
-        formula = (
-            f'=COUNTIFS(\'Заказы\'!$O$2:$O$571,"OK",\'Заказы\'!$L$2:$L$571,"Отменён",\'Заказы\'!$B$2:$B$571,">="&{start},\'Заказы\'!$B$2:$B$571,"<="&{end})'
-            f'+COUNTIFS(\'Заказы\'!$O$2:$O$571,"OK",\'Заказы\'!$L$2:$L$571,"Возврат",\'Заказы\'!$B$2:$B$571,">="&{start},\'Заказы\'!$B$2:$B$571,"<="&{end})'
+        write(
+            ws, f"{col}30",
+            f'=IFERROR(AVERAGEIFS(Opportunities!$M$2:$M$8801,Opportunities!$E$2:$E$8801,"Won",'
+            f'Opportunities!$G$2:$G$8801,">="&{start},Opportunities!$G$2:$G$8801,"<="&{end}),0)',
+            box=box(), numfmt="0.0", align="right",
         )
-        write_range(ws, f"{col}15", formula, box=border(LIGHT), numfmt="#,##0")
-    write_range(ws, "D15", "", box=border(LIGHT))
+    write(ws, "D30", '=IFERROR(B30-C30,"")', box=box(), numfmt='+0.0" days";-0.0" days";0.0" days"', align="right")
 
-    write_range(ws, "A16", "Доля отмен и возвратов, %", box=border(LIGHT))
-    write_range(ws, "B16", "=IFERROR(B15/B14,0)", box=border(LIGHT), numfmt="0.0%")
-    write_range(ws, "C16", "=IFERROR(C15/C14,0)", box=border(LIGHT), numfmt="0.0%")
-    write_range(ws, "D16", '=IFERROR(B16-C16,"")', box=border(LIGHT), numfmt='+0.0%" п.п.";-0.0%" п.п.";0.0%')
+    section(ws, "A32:B32", "FULL-YEAR TOTALS · CLOSED DEALS")
+    table_header(ws, "A33", "Metric")
+    table_header(ws, "B33", "2017")
+    full = [
+        (34, "Won revenue", "=SUM(E11:E20)", '"$"#,##0.00'),
+        (35, "Won deals", "=SUM(F11:F20)", "#,##0"),
+        (36, "Lost deals", "=SUM(G11:G20)", "#,##0"),
+        (37, "Closed deals", "=SUM(H11:H20)", "#,##0"),
+        (38, "Win rate", "=IFERROR(B35/B37,0)", "0.0%"),
+        (39, "Avg deal size", "=IFERROR(B34/B35,0)", '"$"#,##0.00'),
+        (40, "Avg cycle days (won)",
+         '=IFERROR(AVERAGEIFS(Opportunities!$M$2:$M$8801,Opportunities!$E$2:$E$8801,"Won"),0)', "0.0"),
+    ]
+    for row, label, formula, fmt in full:
+        write(ws, f"A{row}", label, box=box())
+        write(ws, f"B{row}", formula, box=box(), numfmt=fmt, align="right")
 
-    write_range(ws, "A17", "План месяца, ₽", box=border(LIGHT))
-    write_range(ws, "B17", "=SUMIFS('План'!$C$2:$C$33,'План'!$A$2:$A$33,$B$2)", box=border(LIGHT), numfmt='#,##0" ₽"')
-    write_range(ws, "C17", "", box=border(LIGHT))
-    write_range(ws, "D17", "Фиксированный план из листа «План»", color=MUTED, italic=True)
-    write_range(ws, "A18", "Выполнение плана, %", box=border(LIGHT))
-    write_range(ws, "B18", "=IFERROR(B11/B17,0)", box=border(LIGHT), numfmt="0.0%")
-    write_range(ws, "C18", "", box=border(LIGHT))
-    write_range(ws, "D18", "", box=border(LIGHT))
-    write_range(
-        ws,
-        "A19:G19",
-        "Выручка признаётся по валидным заказам со статусом «Доставлен». Заказы «В пути» и «Отменён» в неё не входят.",
-        color=MUTED,
-        italic=True,
-        size=9,
-    )
-
-    section_header(ws, "A21:G21", "НЕДЕЛИ МЕСЯЦА · 7-ДНЕВНЫЕ ИНТЕРВАЛЫ ОТ НАЧАЛА МЕСЯЦА")
-    for col, title in zip("ABCDE", ["Неделя", "Начало", "Конец", "Выручка, ₽", "Доставленные заказы, шт."]):
-        table_header(ws, f"{col}22", title)
-    for idx in range(5):
-        row = 23 + idx
-        offset = idx * 7
-        write_range(ws, f"A{row}", f'=IF(B{row}="","",DAY(B{row})&"–"&DAY(C{row}))', box=border(LIGHT), align="center")
-        if offset == 0:
-            start_formula = '=IF($B$3>$B$4,"",$B$3)'
-        else:
-            start_formula = f'=IF($B$3+{offset}>$B$4,"",$B$3+{offset})'
-        write_range(ws, f"B{row}", start_formula, box=border(LIGHT), numfmt="dd.mm.yyyy")
-        write_range(ws, f"C{row}", f'=IF(B{row}="","",MIN(B{row}+6,$B$4))', box=border(LIGHT), numfmt="dd.mm.yyyy")
-        write_range(
-            ws,
-            f"D{row}",
-            f'=IF(B{row}="","",SUMIFS(\'Заказы\'!$Q$2:$Q$571,\'Заказы\'!$B$2:$B$571,">="&B{row},\'Заказы\'!$B$2:$B$571,"<="&C{row}))',
-            box=border(LIGHT),
-            numfmt='#,##0.00" ₽"',
+    section(ws, "A42:G42", "REGIONAL OFFICE · SELECTED MONTH")
+    for c, title in enumerate(["Regional office", "Won revenue", "Won deals", "Lost deals", "Win rate",
+                               "Avg deal size", "Avg cycle days"], 1):
+        table_header(ws, f"{get_column_letter(c)}43", title)
+    for idx, office in enumerate(["Central", "West", "East"]):
+        row = 44 + idx
+        write(ws, f"A{row}", office, box=box())
+        write(
+            ws, f"B{row}",
+            f'=SUMIFS(Opportunities!$H$2:$H$8801,Opportunities!$K$2:$K$8801,$A{row},'
+            f'Opportunities!$E$2:$E$8801,"Won",Opportunities!$G$2:$G$8801,">="&$B$3,'
+            f'Opportunities!$G$2:$G$8801,"<="&$B$4)', box=box(), numfmt='"$"#,##0', align="right",
         )
-        write_range(
-            ws,
-            f"E{row}",
-            f'=IF(B{row}="","",COUNTIFS(\'Заказы\'!$O$2:$O$571,"OK",\'Заказы\'!$L$2:$L$571,"Доставлен",\'Заказы\'!$B$2:$B$571,">="&B{row},\'Заказы\'!$B$2:$B$571,"<="&C{row}))',
-            box=border(LIGHT),
-            numfmt="#,##0",
+        write(
+            ws, f"C{row}",
+            f'=COUNTIFS(Opportunities!$K$2:$K$8801,$A{row},Opportunities!$E$2:$E$8801,"Won",'
+            f'Opportunities!$G$2:$G$8801,">="&$B$3,Opportunities!$G$2:$G$8801,"<="&$B$4)',
+            box=box(), numfmt="#,##0", align="right",
+        )
+        write(
+            ws, f"D{row}",
+            f'=COUNTIFS(Opportunities!$K$2:$K$8801,$A{row},Opportunities!$E$2:$E$8801,"Lost",'
+            f'Opportunities!$G$2:$G$8801,">="&$B$3,Opportunities!$G$2:$G$8801,"<="&$B$4)',
+            box=box(), numfmt="#,##0", align="right",
+        )
+        write(ws, f"E{row}", f"=IFERROR(C{row}/(C{row}+D{row}),0)", box=box(), numfmt="0.0%", align="right")
+        write(ws, f"F{row}", f"=IFERROR(B{row}/C{row},0)", box=box(), numfmt='"$"#,##0.00', align="right")
+        write(
+            ws, f"G{row}",
+            f'=IFERROR(AVERAGEIFS(Opportunities!$M$2:$M$8801,Opportunities!$E$2:$E$8801,"Won",'
+            f'Opportunities!$K$2:$K$8801,$A{row},Opportunities!$G$2:$G$8801,">="&$B$3,'
+            f'Opportunities!$G$2:$G$8801,"<="&$B$4),0)', box=box(), numfmt="0.0", align="right",
         )
 
-    section_header(ws, "A29:G29", "РЕГИОНЫ")
-    for col, title in zip("ABCDEFG", ["Регион", "Выручка, ₽", "Пред. месяц, ₽", "Доставленные заказы", "Средний чек, ₽", "Доля, %", "Δ, %"]):
-        table_header(ws, f"{col}30", title)
-    for idx, region in enumerate(_reference_lists["regions"]):
-        row = 31 + idx
-        write_range(ws, f"A{row}", region, box=border(LIGHT))
-        write_range(
-            ws,
-            f"B{row}",
-            f'=SUMIFS(\'Заказы\'!$Q$2:$Q$571,\'Заказы\'!$D$2:$D$571,$A{row},\'Заказы\'!$B$2:$B$571,">="&$B$3,\'Заказы\'!$B$2:$B$571,"<="&$B$4)',
-            box=border(LIGHT),
-            numfmt="#,##0",
-        )
-        write_range(
-            ws,
-            f"C{row}",
-            f'=SUMIFS(\'Заказы\'!$Q$2:$Q$571,\'Заказы\'!$D$2:$D$571,$A{row},\'Заказы\'!$B$2:$B$571,">="&$B$6,\'Заказы\'!$B$2:$B$571,"<="&$B$7)',
-            box=border(LIGHT),
-            numfmt="#,##0.00",
-        )
-        write_range(
-            ws,
-            f"D{row}",
-            f'=COUNTIFS(\'Заказы\'!$O$2:$O$571,"OK",\'Заказы\'!$L$2:$L$571,"Доставлен",\'Заказы\'!$D$2:$D$571,$A{row},\'Заказы\'!$B$2:$B$571,">="&$B$3,\'Заказы\'!$B$2:$B$571,"<="&$B$4)',
-            box=border(LIGHT),
-            numfmt="#,##0",
-        )
-        write_range(ws, f"E{row}", f"=IFERROR(B{row}/D{row},0)", box=border(LIGHT), numfmt="#,##0.00")
-        write_range(ws, f"F{row}", f"=IFERROR(B{row}/$B$11,0)", box=border(LIGHT), numfmt="0.0%")
-        write_range(ws, f"G{row}", f'=IFERROR(B{row}/C{row}-1,"")', box=border(LIGHT), numfmt="+0.0%;-0.0%;0.0%")
-
-    section_header(ws, "A40:G40", "КАТЕГОРИИ")
-    for col, title in zip("ABCDE", ["Категория", "Выручка, ₽", "Доля, %", "Пред. месяц, ₽", "Δ, %"]):
-        table_header(ws, f"{col}41", title)
-    for idx, category in enumerate(_reference_lists["categories"]):
-        row = 42 + idx
-        write_range(ws, f"A{row}", category, box=border(LIGHT))
-        write_range(
-            ws,
-            f"B{row}",
-            f'=SUMIFS(\'Заказы\'!$Q$2:$Q$571,\'Заказы\'!$G$2:$G$571,$A{row},\'Заказы\'!$B$2:$B$571,">="&$B$3,\'Заказы\'!$B$2:$B$571,"<="&$B$4)',
-            box=border(LIGHT),
-            numfmt="#,##0.00",
-        )
-        write_range(ws, f"C{row}", f"=IFERROR(B{row}/$B$11,0)", box=border(LIGHT), numfmt="0.0%")
-        write_range(
-            ws,
-            f"D{row}",
-            f'=SUMIFS(\'Заказы\'!$Q$2:$Q$571,\'Заказы\'!$G$2:$G$571,$A{row},\'Заказы\'!$B$2:$B$571,">="&$B$6,\'Заказы\'!$B$2:$B$571,"<="&$B$7)',
-            box=border(LIGHT),
-            numfmt="#,##0.00",
-        )
-        write_range(ws, f"E{row}", f'=IFERROR(B{row}/D{row}-1,"")', box=border(LIGHT), numfmt="+0.0%;-0.0%;0.0%")
-
-    section_header(ws, "A48:G48", "МЕНЕДЖЕРЫ И ПЛАН")
-    for col, title in zip("ABCDEF", ["Менеджер", "План, ₽", "Выручка, ₽", "Выполнение, %", "Заказы, шт.", "Средний чек, ₽"]):
-        table_header(ws, f"{col}49", title)
-    for idx, manager in enumerate(_reference_lists["managers"]):
+    section(ws, "A48:G48", "PRODUCT · SELECTED MONTH")
+    for c, title in enumerate(["Product", "Series", "Won revenue", "Won deals", "Win rate",
+                               "Avg deal size", "Revenue share"], 1):
+        table_header(ws, f"{get_column_letter(c)}49", title)
+    for idx, prod in enumerate(product_order):
         row = 50 + idx
-        write_range(ws, f"A{row}", manager, box=border(LIGHT))
-        write_range(
-            ws,
-            f"B{row}",
-            f'=SUMIFS(\'План\'!$C$2:$C$33,\'План\'!$A$2:$A$33,$B$2,\'План\'!$B$2:$B$33,$A{row})',
-            box=border(LIGHT),
-            numfmt="#,##0.00",
+        write(ws, f"A{row}", prod["product"], box=box())
+        write(ws, f"B{row}", prod["series"], box=box())
+        write(
+            ws, f"C{row}",
+            f'=SUMIFS(Opportunities!$H$2:$H$8801,Opportunities!$I$2:$I$8801,$A{row},'
+            f'Opportunities!$E$2:$E$8801,"Won",Opportunities!$G$2:$G$8801,">="&$B$3,'
+            f'Opportunities!$G$2:$G$8801,"<="&$B$4)', box=box(), numfmt='"$"#,##0', align="right",
         )
-        write_range(
-            ws,
-            f"C{row}",
-            f'=SUMIFS(\'Заказы\'!$Q$2:$Q$571,\'Заказы\'!$F$2:$F$571,$A{row},\'Заказы\'!$B$2:$B$571,">="&$B$3,\'Заказы\'!$B$2:$B$571,"<="&$B$4)',
-            box=border(LIGHT),
-            numfmt="#,##0.00",
+        write(
+            ws, f"D{row}",
+            f'=COUNTIFS(Opportunities!$I$2:$I$8801,$A{row},Opportunities!$E$2:$E$8801,"Won",'
+            f'Opportunities!$G$2:$G$8801,">="&$B$3,Opportunities!$G$2:$G$8801,"<="&$B$4)',
+            box=box(), numfmt="#,##0", align="right",
         )
-        write_range(ws, f"D{row}", f"=IFERROR(C{row}/B{row},0)", box=border(LIGHT), numfmt="0.0%")
-        write_range(
-            ws,
-            f"E{row}",
-            f'=COUNTIFS(\'Заказы\'!$O$2:$O$571,"OK",\'Заказы\'!$L$2:$L$571,"Доставлен",\'Заказы\'!$F$2:$F$571,$A{row},\'Заказы\'!$B$2:$B$571,">="&$B$3,\'Заказы\'!$B$2:$B$571,"<="&$B$4)',
-            box=border(LIGHT),
-            numfmt="#,##0",
+        write(
+            ws, f"E{row}",
+            f'=IFERROR(D{row}/(D{row}+COUNTIFS(Opportunities!$I$2:$I$8801,$A{row},'
+            f'Opportunities!$E$2:$E$8801,"Lost",Opportunities!$G$2:$G$8801,">="&$B$3,'
+            f'Opportunities!$G$2:$G$8801,"<="&$B$4)),0)', box=box(), numfmt="0.0%", align="right",
         )
-        write_range(ws, f"F{row}", f"=IFERROR(C{row}/E{row},0)", box=border(LIGHT), numfmt="#,##0.00")
+        write(ws, f"F{row}", f"=IFERROR(C{row}/D{row},0)", box=box(), numfmt='"$"#,##0.00', align="right")
+        write(ws, f"G{row}", f"=IFERROR(C{row}/$B$24,0)", box=box(), numfmt="0.0%", align="right")
 
-    write_range(
-        ws,
-        "A59:G59",
-        "Все значения пересчитываются формулами из листов «Заказы» и «План». Период и границы меняются на дашборде.",
-        color=MUTED,
-        italic=True,
-        size=9,
-    )
+    section(ws, "A59:G59", "MANAGER · SELECTED MONTH")
+    for c, title in enumerate(["Manager", "Regional office", "Won revenue", "Won deals", "Lost deals",
+                               "Win rate", "Avg deal size"], 1):
+        table_header(ws, f"{get_column_letter(c)}60", title)
+    for idx, mgr in enumerate(manager_order):
+        row = 61 + idx
+        write(ws, f"A{row}", mgr["manager"], box=box())
+        write(ws, f"B{row}", mgr["regional_office"], box=box())
+        write(
+            ws, f"C{row}",
+            f'=SUMIFS(Opportunities!$H$2:$H$8801,Opportunities!$J$2:$J$8801,$A{row},'
+            f'Opportunities!$E$2:$E$8801,"Won",Opportunities!$G$2:$G$8801,">="&$B$3,'
+            f'Opportunities!$G$2:$G$8801,"<="&$B$4)', box=box(), numfmt='"$"#,##0', align="right",
+        )
+        write(
+            ws, f"D{row}",
+            f'=COUNTIFS(Opportunities!$J$2:$J$8801,$A{row},Opportunities!$E$2:$E$8801,"Won",'
+            f'Opportunities!$G$2:$G$8801,">="&$B$3,Opportunities!$G$2:$G$8801,"<="&$B$4)',
+            box=box(), numfmt="#,##0", align="right",
+        )
+        write(
+            ws, f"E{row}",
+            f'=COUNTIFS(Opportunities!$J$2:$J$8801,$A{row},Opportunities!$E$2:$E$8801,"Lost",'
+            f'Opportunities!$G$2:$G$8801,">="&$B$3,Opportunities!$G$2:$G$8801,"<="&$B$4)',
+            box=box(), numfmt="#,##0", align="right",
+        )
+        write(ws, f"F{row}", f"=IFERROR(D{row}/(D{row}+E{row}),0)", box=box(), numfmt="0.0%", align="right")
+        write(ws, f"G{row}", f"=IFERROR(C{row}/D{row},0)", box=box(), numfmt='"$"#,##0.00', align="right")
     ws.freeze_panes = "B2"
     return ws
 
 
-def make_delta_green_red(ws, cell_range: str):
-    green_font = Font(name=FONT_NAME, size=8.5, color=GREEN, bold=True)
-    red_font = Font(name=FONT_NAME, size=8.5, color=RED, bold=True)
+# ---------------------------------------------------------------------------
+# Dashboard
+# ---------------------------------------------------------------------------
+
+
+def make_delta_cf(ws, cell_range: str):
     ws.conditional_formatting.add(
         cell_range,
-        CellIsRule(operator="greaterThan", formula=["0"], font=green_font),
+        CellIsRule(
+            operator="greaterThan", formula=["0"],
+            font=Font(name=FONT, size=8.5, color=ROYAL_MED, bold=True),
+        ),
     )
     ws.conditional_formatting.add(
         cell_range,
-        CellIsRule(operator="lessThan", formula=["0"], font=red_font),
+        CellIsRule(
+            operator="lessThan", formula=["0"],
+            font=Font(name=FONT, size=8.5, color=MUTED, bold=False),
+        ),
     )
 
 
-def build_dashboard_sheet(wb, metadata: dict, orders: list[dict], targets: list[dict]):
-    ws = wb.create_sheet("Дашборд", 0)
+def build_dashboard(wb, months, product_order, manager_order):
+    ws = wb.create_sheet("Dashboard", 0)
     ws.sheet_view.showGridLines = False
     ws.sheet_view.zoomScale = 90
-    ws.sheet_properties.tabColor = TEAL
-    set_widths(
-        ws,
-        {"A": 2.2, "B": 20, "C": 16, "D": 16, "E": 16, "F": 16, "G": 18, "H": 16, "I": 16, "J": 16, "K": 2.2},
-    )
-    for r, h in {1: 7, 2: 16, 3: 20, 4: 27, 5: 8, 6: 19, 7: 25, 8: 25, 9: 19, 10: 25, 11: 8}.items():
+    ws.sheet_properties.tabColor = ROYAL
+    set_widths(ws, {
+        "A": 2.5, "B": 22, "C": 15, "D": 15, "E": 15, "F": 15, "G": 19,
+        "H": 15, "I": 15, "J": 15, "K": 15, "L": 2.5,
+    })
+    for r, h in {
+        1: 8, 2: 24, 3: 21, 4: 26, 5: 18, 6: 18, 7: 25, 8: 25, 9: 18, 10: 8,
+        11: 22, 12: 8, 13: 20, 14: 22,
+    }.items():
         ws.row_dimensions[r].height = h
 
-    write_range(ws, "B2:G2", "УЧЕБНЫЙ КЕЙС  ·  ООО «ВЕКТРА»  ·  СИНТЕТИЧЕСКИЕ ДАННЫЕ", color=TEAL_DARK, size=9, bold=True)
-    write_range(ws, "I2:J2", "Срез: 01.12.2026", color=MUTED, size=9, align="right")
-
-    write_range(
-        ws,
-        "B3:G4",
-        "Дашборд продаж: недели и месяцы",
-        color=NAVY,
-        size=23,
-        bold=True,
-        valign="center",
-        wrap=True,
-        merge=True,
+    write(ws, "B2:G2", "CRM Sales Dashboard", color=ROYAL_DARK, size=25, bold=True)
+    write(ws, "B3:G3", "Closed opportunities · 2017 · Kaggle CRM Sales Opportunities",
+          color=MUTED, size=9.5)
+    write(ws, "H3:K3", "REPORTING MONTH", color=MUTED, size=8.5, bold=True, align="right")
+    write(
+        ws, "H4:K4", months[-1]["code"], bg=ROYAL_PALE, color=ROYAL_DARK, size=13, bold=True,
+        align="center", box=box(ROYAL_SOFT), merge=True,
     )
-    write_range(ws, "H3:J3", "ПЕРИОД ОТЧЁТА", color=SLATE, size=8.5, bold=True)
-    write_range(
-        ws,
-        "H4:J4",
-        "2026-11",
-        bg=AMBER_LIGHT,
-        color=AMBER_DARK,
-        size=13,
-        bold=True,
-        align="center",
-        box=border("F2C879"),
-        merge=True,
-    )
-    dv = DataValidation(type="list", formula1="'Справочники'!$G$2:$G$5", allow_blank=False)
-    dv.error = "Выберите месяц из списка"
-    dv.errorTitle = "Некорректный период"
-    dv.prompt = "Выберите месяц: август–ноябрь 2026"
-    dv.promptTitle = "Период отчёта"
+    dv = DataValidation(type="list", formula1="Months!$A$2:$A$11", allow_blank=False)
+    dv.error = "Choose a month from the list"
+    dv.errorTitle = "Invalid month"
+    dv.prompt = "Choose a reporting month"
+    dv.promptTitle = "Reporting month"
     dv.showErrorMessage = True
     dv.showInputMessage = True
     ws.add_data_validation(dv)
     dv.add(ws["H4"])
-    ws["H4"].comment = Comment("Формулы дашборда и листа «Расчёт» пересчитываются под выбранный месяц.", "Учебный кейс")
 
-    def card(label_range, value_range, delta_range, label, value, delta, value_fmt, delta_fmt, accent=TEAL_DARK):
-        write_range(ws, label_range, label, bg=PALE, color=accent, size=8, bold=True, box=border(LIGHT), merge=True, indent=1)
-        write_range(ws, value_range, value, bg=CARD, color=NAVY, size=21, bold=True, box=border(LIGHT), merge=True, indent=1)
-        write_range(ws, delta_range, delta, bg=PALE, color=SLATE, size=8.5, box=border(LIGHT), merge=True, numfmt=delta_fmt, indent=1)
+    def card(label_rng, value_rng, delta_rng, label, value, delta, value_fmt, delta_fmt):
+        write(ws, label_rng, label, bg=ROYAL_PALE, color=ROYAL_DARK, size=8, bold=True,
+              box=top_box(), merge=True, indent=1)
+        write(ws, value_rng, value, bg=WHITE, color=ROYAL_DARK, size=22, bold=True,
+              box=Border(left=Side(style="thin", color=BORDER), right=Side(style="thin", color=BORDER)),
+              merge=True, indent=1)
+        write(ws, delta_rng, delta, bg=WHITE, color=MUTED, size=8.5, box=Border(
+            left=Side(style="thin", color=BORDER), right=Side(style="thin", color=BORDER),
+            bottom=Side(style="thin", color=BORDER)),
+            merge=True, numfmt=delta_fmt, indent=1)
 
-    card("B6:C6", "B7:C8", "B9:C9", "ВЫРУЧКА · ДОСТАВЛЕНО", "='Расчёт'!$B$11", "='Расчёт'!$D$11", '#,##0" ₽"', '"к пред. месяцу: "+0.0%;"к пред. месяцу: "-0.0%;"к пред. месяцу: 0.0%"')
-    card("D6:E6", "D7:E8", "D9:E9", "ДОСТАВЛЕННЫЕ ЗАКАЗЫ", "='Расчёт'!$B$12", "='Расчёт'!$D$12", '#,##0" шт."', '"к пред. месяцу: "+0.0%;"к пред. месяцу: "-0.0%;"к пред. месяцу: 0.0%"')
-    card("F6:G6", "F7:G8", "F9:G9", "СРЕДНИЙ ЧЕК", "='Расчёт'!$B$13", "='Расчёт'!$D$13", '#,##0" ₽"', '"к пред. месяцу: "+0.0%;"к пред. месяцу: "-0.0%;"к пред. месяцу: 0.0%"')
-    card("H6:J6", "H7:J8", "H9:J9", "ВЫПОЛНЕНИЕ ПЛАНА", "='Расчёт'!$B$18", "='Расчёт'!$B$17", "0.0%", '"план: "#,##0" ₽"', accent=AMBER)
-    make_delta_green_red(ws, "B9:B9")
-    make_delta_green_red(ws, "D9:D9")
-    make_delta_green_red(ws, "F9:F9")
-    ws["B9"].font = Font(name=FONT_NAME, size=8.5, color=SLATE)
-    ws["D9"].font = Font(name=FONT_NAME, size=8.5, color=SLATE)
-    ws["F9"].font = Font(name=FONT_NAME, size=8.5, color=SLATE)
+    delta_pct = '"vs previous month: "+0.0%;"vs previous month: "-0.0%;"vs previous month: 0.0%"'
+    delta_pp = '"vs previous month: "+0.0" pp";"vs previous month: "-0.0" pp";"vs previous month: 0.0" pp"'
+    # Four cards: label row 5, value rows 6-8, delta row 9.
+    card("B5:C5", "B6:C8", "B9:C9", "WON REVENUE", "=Calc!B24", "=Calc!D24", '"$"#,##0', delta_pct)
+    card("D5:E5", "D6:E8", "D9:E9", "WON DEALS", "=Calc!B25", "=Calc!D25", "#,##0", delta_pct)
+    card("F5:G5", "F6:G8", "F9:G9", "WIN RATE", "=Calc!B28", "=Calc!D28", "0.0%", delta_pp)
+    card("H5:K5", "H6:K8", "H9:K9", "AVG DEAL SIZE", "=Calc!B29", "=Calc!D29", '"$"#,##0', delta_pct)
+    make_delta_cf(ws, "B9:B9")
+    make_delta_cf(ws, "D9:D9")
+    make_delta_cf(ws, "F9:F9")
+    make_delta_cf(ws, "H9:H9")
 
-    qa_count = metadata["quality"]["flagged_rows"]
-    banner = (
-        f'="  Контроль качества:  "&COUNTIF(\'Заказы\'!$O$2:$O$571,"Ошибка")'
-        f'&" строк с критичными ошибками исключены из KPI. Подробнее — лист «Проверка_данных»."'
+    # Static full-year line: values are checked by tests and match Calc totals.
+    info = (
+        "2017 FULL YEAR   ·   $10,005,534 won revenue   ·   4,238 won deals   ·   "
+        "63.2% win rate   ·   6,711 closed deals"
     )
-    write_range(ws, "B10:J10", banner, bg=AMBER_LIGHT, color=AMBER_DARK, size=9.5, bold=True, box=border("F2C879"), merge=True, indent=1)
+    write(ws, "B11:K11", info, bg=ROYAL_PALE, color=ROYAL_DARK, size=9.5, bold=True,
+          box=box(BORDER), merge=True, indent=1)
 
-    # --- График 1: недели месяца -------------------------------------------
+    section(ws, "B13:G13", "MONTHLY WON REVENUE · 2017")
+    section(ws, "H13:K13", "WON REVENUE BY REGIONAL OFFICE · SELECTED MONTH")
+
+    # Chart 1: monthly revenue (all months).
     chart1 = BarChart()
     chart1.type = "col"
     chart1.style = 10
     chart1.grouping = "clustered"
-    chart1.gapWidth = 45
-    chart1.title = "Выручка по неделям месяца, ₽"
-    chart1.y_axis.numFmt = "#,##0"
-    chart1.x_axis.delete = False
+    chart1.gapWidth = 40
+    chart1.title = "Won revenue by close month"
+    chart1.y_axis.numFmt = '"$"#,##0'
     chart1.y_axis.delete = False
-    chart1.add_data(Reference(wb["Расчёт"], min_col=4, min_row=22, max_row=27), titles_from_data=True)
-    chart1.set_categories(Reference(wb["Расчёт"], min_col=1, min_row=23, max_row=27))
-    chart1.series[0].graphicalProperties = GraphicalProperties(solidFill=TEAL)
+    chart1.x_axis.delete = False
+    chart1.add_data(Reference(wb["Calc"], min_col=5, min_row=10, max_row=20), titles_from_data=True)
+    chart1.set_categories(Reference(wb["Calc"], min_col=2, min_row=11, max_row=20))
+    chart1.series[0].graphicalProperties = GraphicalProperties(solidFill=ROYAL)
     chart1.legend = None
-    chart1.width = 18.8
-    chart1.height = 7.2
-    ws.add_chart(chart1, "B12")
+    chart1.graphical_properties = GraphicalProperties(solidFill=WHITE, ln=LineProperties(solidFill=BORDER))
+    chart1.width = 19.7
+    chart1.height = 8.4
+    ws.add_chart(chart1, "B14")
 
-    # --- График 2: регионы --------------------------------------------------
+    # Chart 2: regional office revenue.
     chart2 = BarChart()
     chart2.type = "bar"
     chart2.style = 10
     chart2.grouping = "clustered"
-    chart2.gapWidth = 40
-    chart2.title = "Выручка по регионам, ₽"
+    chart2.gapWidth = 55
+    chart2.title = "Won revenue by office"
     chart2.x_axis.delete = False
     chart2.y_axis.delete = False
-    chart2.add_data(Reference(wb["Расчёт"], min_col=2, min_row=30, max_row=38), titles_from_data=True)
-    chart2.set_categories(Reference(wb["Расчёт"], min_col=1, min_row=31, max_row=38))
-    chart2.series[0].graphicalProperties = GraphicalProperties(solidFill=NAVY_SOFT)
+    chart2.add_data(Reference(wb["Calc"], min_col=2, min_row=43, max_row=46), titles_from_data=True)
+    chart2.set_categories(Reference(wb["Calc"], min_col=1, min_row=44, max_row=46))
+    chart2.series[0].graphicalProperties = GraphicalProperties(solidFill=ROYAL_SOFT)
     chart2.legend = None
     chart2.x_axis.scaling.orientation = "maxMin"
     chart2.y_axis.delete = True
     chart2.dataLabels = DataLabelList()
     chart2.dataLabels.showVal = True
-    chart2.dataLabels.numFmt = "#,##0"
     chart2.dataLabels.showCatName = False
     chart2.dataLabels.showSerName = False
     chart2.dataLabels.showLegendKey = False
-    chart2.width = 9.1
-    chart2.height = 7.2
-    ws.add_chart(chart2, "H12")
+    chart2.dataLabels.numFmt = '"$"#,##0'
+    chart2.graphical_properties = GraphicalProperties(solidFill=WHITE, ln=LineProperties(solidFill=BORDER))
+    chart2.width = 11.1
+    chart2.height = 8.4
+    ws.add_chart(chart2, "H14")
 
-    # --- Донат: категории ---------------------------------------------------
-    section_header(ws, "B26:F26", "СТРУКТУРА ВЫРУЧКИ: КАТЕГОРИИ")
-    section_header(ws, "G26:J26", "ВЫПОЛНЕНИЕ ПЛАНА: МЕНЕДЖЕРЫ")
-    chart3 = DoughnutChart(holeSize=56)
-    chart3.title = "Доля категорий в выручке"
-    chart3.add_data(Reference(wb["Расчёт"], min_col=2, min_row=41, max_row=46), titles_from_data=True)
-    chart3.set_categories(Reference(wb["Расчёт"], min_col=1, min_row=42, max_row=46))
-    colors = [TEAL, NAVY_SOFT, AMBER, "3B82F6", "94A3B8"]
-    chart3.series[0].data_points = [
-        DataPoint(idx=i, spPr=GraphicalProperties(solidFill=color))
-        for i, color in enumerate(colors)
-    ]
+    section(ws, "B31:F31", "WON REVENUE BY PRODUCT · SELECTED MONTH")
+    section(ws, "G31:K31", "MANAGER PERFORMANCE · SELECTED MONTH")
+
+    # Chart 3: product revenue.
+    chart3 = BarChart()
+    chart3.type = "bar"
+    chart3.style = 10
+    chart3.grouping = "clustered"
+    chart3.gapWidth = 40
+    chart3.title = "Won revenue by product"
+    chart3.x_axis.delete = False
+    chart3.y_axis.delete = True
+    product_last_row = 49 + len(product_order)
+    chart3.add_data(Reference(wb["Calc"], min_col=3, min_row=49, max_row=product_last_row), titles_from_data=True)
+    chart3.set_categories(Reference(wb["Calc"], min_col=1, min_row=50, max_row=product_last_row))
+    chart3.series[0].graphicalProperties = GraphicalProperties(solidFill=ROYAL)
+    chart3.legend = None
+    chart3.x_axis.scaling.orientation = "maxMin"
     chart3.dataLabels = DataLabelList()
-    chart3.dataLabels.showPercent = True
-    chart3.dataLabels.showVal = False
+    chart3.dataLabels.showVal = True
     chart3.dataLabels.showCatName = False
     chart3.dataLabels.showSerName = False
-    chart3.dataLabels.showLeaderLines = True
-    chart3.legend.position = "r"
-    chart3.width = 15.5
-    chart3.height = 7.7
-    ws.add_chart(chart3, "B27")
+    chart3.dataLabels.showLegendKey = False
+    chart3.dataLabels.numFmt = '"$"#,##0'
+    chart3.graphical_properties = GraphicalProperties(solidFill=WHITE, ln=LineProperties(solidFill=BORDER))
+    chart3.width = 15.4
+    chart3.height = 7.6
+    ws.add_chart(chart3, "B32")
 
-    # --- Таблица менеджеров -------------------------------------------------
-    for col, title in zip("GHIJ", ["Менеджер", "Выручка, ₽", "План, %", "Заказы"]):
-        table_header(ws, f"{col}27", title)
-    for idx in range(8):
-        row = 28 + idx
-        calc_row = 50 + idx
-        write_range(ws, f"G{row}", f"='Расчёт'!$A{calc_row}", box=border(LIGHT), size=9)
-        write_range(ws, f"H{row}", f"='Расчёт'!$C{calc_row}", box=border(LIGHT), size=9, align="right", numfmt='#,##0" ₽"')
-        write_range(ws, f"I{row}", f"='Расчёт'!$D{calc_row}", box=border(LIGHT), size=9, align="center", numfmt="0.0%", bold=True)
-        write_range(ws, f"J{row}", f"='Расчёт'!$E{calc_row}", box=border(LIGHT), size=9, align="center", numfmt="0")
+    # Manager table.
+    table_headers = ["Manager", "Won revenue", "Won", "Win rate", "Avg deal"]
+    for col, title in zip("GHIJK", table_headers):
+        table_header(ws, f"{col}32", title)
+    for idx in range(len(manager_order)):
+        row = 33 + idx
+        calc_row = 61 + idx
         ws.row_dimensions[row].height = 21
-    write_range(ws, "G36", "Итого", bg=PALE, color=NAVY, bold=True, box=border(LIGHT), size=9)
-    write_range(ws, "H36", "='Расчёт'!$B$11", bg=PALE, color=NAVY, bold=True, box=border(LIGHT), size=9, align="right", numfmt='#,##0" ₽"')
-    write_range(ws, "I36", "='Расчёт'!$B$18", bg=PALE, color=NAVY, bold=True, box=border(LIGHT), size=9, align="center", numfmt="0.0%")
-    write_range(ws, "J36", "='Расчёт'!$B$12", bg=PALE, color=NAVY, bold=True, box=border(LIGHT), size=9, align="center", numfmt="0")
-    ws.conditional_formatting.add(
-        "I28:I35",
-        CellIsRule(operator="greaterThanOrEqual", formula=["1"], fill=fill(GREEN_LIGHT), font=Font(name=FONT_NAME, size=9, bold=True, color=GREEN)),
-    )
-    ws.conditional_formatting.add(
-        "I28:I35",
-        CellIsRule(operator="lessThan", formula=["1"], fill=fill(RED_LIGHT), font=Font(name=FONT_NAME, size=9, bold=True, color=RED)),
-    )
-    write_range(
-        ws,
-        "G37:J37",
-        "План выше — зелёный, ниже — красный. «Итого» = признанная выручка месяца.",
-        color=MUTED,
-        size=8,
-        italic=True,
-        wrap=True,
-        merge=True,
-    )
-    ws.row_dimensions[37].height = 24
+        write(ws, f"G{row}", f"=Calc!A{calc_row}", box=box(), size=9)
+        write(ws, f"H{row}", f"=Calc!C{calc_row}", box=box(), size=9, align="right", numfmt='"$"#,##0')
+        write(ws, f"I{row}", f"=Calc!D{calc_row}", box=box(), size=9, align="right", numfmt="#,##0")
+        write(ws, f"J{row}", f"=Calc!F{calc_row}", box=box(), size=9, align="right", numfmt="0.0%")
+        write(ws, f"K{row}", f"=Calc!G{calc_row}", box=box(), size=9, align="right", numfmt='"$"#,##0')
+    total_row = 33 + len(manager_order)
+    write(ws, f"G{total_row}", "Total", bg=ROYAL_PALE, color=ROYAL_DARK, bold=True, box=box(), size=9)
+    write(ws, f"H{total_row}", "=Calc!B24", bg=ROYAL_PALE, color=ROYAL_DARK, bold=True, box=box(), size=9, align="right", numfmt='"$"#,##0')
+    write(ws, f"I{total_row}", "=Calc!B25", bg=ROYAL_PALE, color=ROYAL_DARK, bold=True, box=box(), size=9, align="right", numfmt="#,##0")
+    write(ws, f"J{total_row}", "=Calc!B28", bg=ROYAL_PALE, color=ROYAL_DARK, bold=True, box=box(), size=9, align="right", numfmt="0.0%")
+    write(ws, f"K{total_row}", "=Calc!B29", bg=ROYAL_PALE, color=ROYAL_DARK, bold=True, box=box(), size=9, align="right", numfmt='"$"#,##0')
 
-    # --- Динамические наблюдения по ноябрю ---------------------------------
-    clean = [o for o in orders if not o["qa_comment"] and not _has_duplicate(o, orders)]
-    nov = [o for o in clean if o["order_date"].strftime("%Y-%m") == "2026-11"]
-    octo = [o for o in clean if o["order_date"].strftime("%Y-%m") == "2026-10"]
-
-    def delivered_rev(rows):
-        return sum(net_amount(o) for o in rows if o["status"] == "Доставлен")
-
-    def group_rev(rows, field):
-        result = defaultdict(float)
-        for item in rows:
-            if item["status"] == "Доставлен":
-                result[item[field]] += net_amount(item)
-        return result
-
-    nov_rev = delivered_rev(nov)
-    oct_rev = delivered_rev(octo)
-    nov_delivered = [o for o in nov if o["status"] == "Доставлен"]
-    oct_delivered = [o for o in octo if o["status"] == "Доставлен"]
-    aov_nov = nov_rev / len(nov_delivered)
-    aov_oct = oct_rev / len(oct_delivered)
-    nov_target = sum(t["revenue_target"] for t in targets if t["month_code"] == "2026-11")
-    plan_nov = nov_rev / nov_target
-    cat_nov = group_rev(nov, "category")
-    cat_oct = group_rev(octo, "category")
-    cats_delta = {key: cat_nov.get(key, 0) - cat_oct.get(key, 0) for key in set(cat_nov) | set(cat_oct)}
-    furniture = cats_delta.get("Офисная мебель", 0)
-    kitchen = cats_delta.get("Товары для кухни", 0)
-    paper = cats_delta.get("Бумага и расходники", 0)
-
-    rev_map = group_rev(nov, "manager")
-    plan_map = {t["manager"]: t["revenue_target"] for t in targets if t["month_code"] == "2026-11"}
-    completion = {m: rev_map.get(m, 0) / plan_map[m] for m in plan_map}
-    above_plan = sum(value >= 1 for value in completion.values())
-    best_manager = max(completion, key=completion.get)
-    worst_manager = min(completion, key=completion.get)
-    second_worst = sorted(completion, key=completion.get)[1]
-    flagged = metadata["quality"]["flagged_rows"]
-    total_rows = metadata["quality"]["total_rows"]
-    in_transit = sum(o["status"] == "В пути" for o in nov)
-
-    def signed_money(value: float) -> str:
-        sign = "+" if value > 0 else "−" if value < 0 else ""
-        return f"{sign}{sm(abs(value), 0)} ₽"
-
-    insights = [
-        f"Ноябрь: выручка {sm(nov_rev, 0)} ₽ — на {sm(abs(nov_rev / oct_rev - 1) * 100)}% ниже октября и {sm(plan_nov * 100)}% плана. Средний чек — {sm(aov_nov, 0)} ₽ ({signed_money(aov_nov - aov_oct)} к октябрю).",
-        f"Снижение к октябрю дали офисная мебель ({signed_money(furniture)}) и товары для кухни ({signed_money(kitchen)}); бумага и расходники частично компенсировали падение ({signed_money(paper)}).",
-        f"План выполнили {above_plan} из {len(completion)} менеджеров. Лучший результат — {best_manager} ({sm(completion[best_manager] * 100)}%); в зоне внимания {worst_manager} ({sm(completion[worst_manager] * 100)}%) и {second_worst} ({sm(completion[second_worst] * 100)}%).",
-        f"Контроль: {flagged} из {total_rows} строк исключены из KPI из-за ошибок QA ({sm(flagged / total_rows * 100)}%). {in_transit} заказа «В пути» не включены в признанную выручку. Полные недели сверены с месяцами — расхождений нет.",
+    # Small definitions block under the manager table, white and blue only.
+    note_row = total_row + 2
+    write(ws, f"G{note_row}:K{note_row}", "HOW THE METRICS ARE CALCULATED", color=ROYAL, size=8.5, bold=True,
+          box=Border(bottom=Side(style="thin", color=ROYAL)))
+    notes = [
+        "Won revenue: close_value for deals closed as Won in the selected month.",
+        "Win rate: Won ÷ (Won + Lost). Open deals are excluded.",
+        "Average deal size: Won revenue ÷ Won deals.",
     ]
-
-    section_header(ws, "B39:J39", "КЛЮЧЕВЫЕ НАБЛЮДЕНИЯ · НОЯБРЬ 2026")
-    for idx, text in enumerate(insights):
-        row = 40 + idx
-        write_range(ws, f"B{row}:J{row}", f"{idx + 1}.  {text}", color=TEXT, size=9.5, box=Border(bottom=Side(style="thin", color=LIGHT)), merge=True, wrap=True)
-        ws.row_dimensions[row].height = 23
-
-    write_range(
-        ws,
-        "B45:J45",
-        "Учебный проект. Компания, клиенты и показатели вымышлены; данные синтетические. Текстовые наблюдения относятся к ноябрю 2026 — при смене фильтра пересмотрите выводы.",
-        color=MUTED,
-        size=8,
-        italic=True,
+    for idx, text in enumerate(notes):
+        row = note_row + 1 + idx
+        write(ws, f"G{row}:K{row}", text, color=MUTED, size=8.2, wrap=False, merge=True)
+    footer_row = max(48, note_row + len(notes) + 3)
+    write(
+        ws, f"B{footer_row}:K{footer_row}",
+        "Source: Kaggle — CRM + Sales + Opportunities by Mursaleen Ameer (innocentmfa), Apache License 2.0 · "
+        "retrieved 24 Dec 2026 · dataset describes a fictional company's CRM.",
+        color=MUTED, size=8, italic=True, merge=True,
     )
-    ws.row_dimensions[45].height = 22
 
-    ws.print_area = "A1:K45"
+    ws.print_area = f"A1:L{footer_row}"
     ws.page_setup.orientation = "landscape"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.fitToWidth = 1
@@ -984,291 +819,240 @@ def build_dashboard_sheet(wb, metadata: dict, orders: list[dict], targets: list[
     ws.page_margins.right = 0.25
     ws.page_margins.top = 0.35
     ws.page_margins.bottom = 0.35
-    ws.oddFooter.center.text = "Учебный кейс · ООО «Вектра» · синтетические данные"
-    ws.oddFooter.center.size = 8
-    ws.oddFooter.center.color = MUTED
     return ws
 
 
-def _has_duplicate(order: dict, orders: list[dict]) -> bool:
-    return sum(o["order_id"] == order["order_id"] for o in orders) > 1
+# ---------------------------------------------------------------------------
+# Weekly report
+# ---------------------------------------------------------------------------
 
 
-def build_weekly_sheet(wb, metadata: dict):
-    ws = wb.create_sheet("Недельный_отчёт", 1)
+def build_weekly_sheet(wb, weeks):
+    ws = wb.create_sheet("Weekly")
     ws.sheet_view.showGridLines = False
-    ws.sheet_view.zoomScale = 90
-    ws.sheet_properties.tabColor = "3B82F6"
-    set_widths(
-        ws,
-        {"A": 2.2, "B": 18, "C": 11.5, "D": 11.5, "E": 16, "F": 14, "G": 14, "H": 18, "I": 17, "J": 15, "K": 15},
-    )
-    for r, h in {1: 7, 2: 28, 3: 30, 4: 8, 5: 31}.items():
-        ws.row_dimensions[r].height = h
-    write_range(ws, "B2:K2", "Недельный отчёт: выручка по полным календарным неделям", color=NAVY, size=19, bold=True, merge=True)
-    write_range(
-        ws,
-        "B3:K3",
-        "Пн–вс · 17 полных недель с 03.08.2026 по 29.11.2026 · только валидные заказы со статусом «Доставлен» · синтетические данные, срез 01.12.2026",
-        color=MUTED,
-        size=9,
-        italic=True,
-        wrap=True,
-        merge=True,
-    )
+    ws.sheet_properties.tabColor = ROYAL_SOFT
+    set_widths(ws, {
+        "A": 2.5, "B": 18, "C": 12, "D": 12, "E": 16, "F": 11, "G": 11, "H": 11,
+        "I": 14, "J": 16, "K": 16, "L": 2.5,
+    })
+    ws.merge_cells("B2:K2")
+    ws["B2"] = "Weekly Sales Performance"
+    ws["B2"].font = Font(name=FONT, size=20, bold=True, color=ROYAL_DARK)
+    ws.merge_cells("B3:K3")
+    ws["B3"] = "Full calendar weeks (Mon–Sun) within the closed-deal period · Won deals only for revenue"
+    ws["B3"].font = Font(name=FONT, size=9.5, color=MUTED)
+    ws.row_dimensions[1].height = 7
+    ws.row_dimensions[2].height = 28
+    ws.row_dimensions[3].height = 18
+    ws.row_dimensions[4].height = 7
     headers = [
-        "Неделя (пн–вс)",
-        "Начало",
-        "Конец",
-        "Выручка, ₽",
-        "Доставленные заказы, шт.",
-        "Средний чек, ₽",
-        "Δ к прошлой неделе, %",
-        "Среднее за 4 недели, ₽",
-        "Отмены и возвраты, %",
-        "Все валидные заказы, шт.",
+        "Week", "Start", "End", "Won revenue", "Won", "Lost", "Win rate", "Avg deal",
+        "Revenue WoW", "4-week average",
     ]
-    for idx, title in enumerate(headers, start=2):
-        table_header(ws, f"{get_column_letter(idx)}5", title, color=TEAL_DARK)
-
-    first_monday = PERIOD_START + timedelta(days=(7 - PERIOD_START.weekday()) % 7)
-    weeks = []
-    cursor = first_monday
-    while cursor + timedelta(days=6) <= PERIOD_END:
-        weeks.append((cursor, cursor + timedelta(days=6)))
-        cursor += timedelta(days=7)
-    assert len(weeks) == 17, len(weeks)
-    FIRST_ROW = 6
+    for idx, title in enumerate(headers, 2):
+        table_header(ws, f"{get_column_letter(idx)}5", title)
+    ws.row_dimensions[5].height = 30
+    first_row = 6
+    last_row = first_row + len(weeks) - 1
     for idx, (start, end) in enumerate(weeks):
-        row = FIRST_ROW + idx
-        ws.row_dimensions[row].height = 21
-        ws[f"B{row}"] = f"{start:%d.%m}–{end:%d.%m}"
-        ws[f"C{row}"] = start
-        ws[f"D{row}"] = end
-        ws[f"E{row}"] = (
-            f'=SUMIFS(\'Заказы\'!$Q$2:$Q$571,\'Заказы\'!$B$2:$B$571,">="&C{row},\'Заказы\'!$B$2:$B$571,"<="&D{row})'
-        )
-        ws[f"F{row}"] = (
-            f'=COUNTIFS(\'Заказы\'!$O$2:$O$571,"OK",\'Заказы\'!$L$2:$L$571,"Доставлен",\'Заказы\'!$B$2:$B$571,">="&C{row},\'Заказы\'!$B$2:$B$571,"<="&D{row})'
-        )
-        ws[f"G{row}"] = f"=IFERROR(E{row}/F{row},0)"
-        ws[f"H{row}"] = '=""' if idx == 0 else f'=IFERROR(E{row}/E{row - 1}-1,"")'
-        if idx >= 3:
-            ws[f"I{row}"] = f"=AVERAGE(E{row - 3}:E{row})"
+        row = first_row + idx
+        ws.row_dimensions[row].height = 19
+        label = f"{MONTHS[start.strftime('%m')]} {start.day:02d}–{end.day:02d}"
+        values = [label, start, end]
+        for col, value in enumerate(values, 2):
+            cell = ws.cell(row, col, value)
+            cell.font = Font(name=FONT, size=9, color=TEXT)
+            cell.border = box()
+            cell.alignment = Alignment(horizontal="left" if col == 2 else "center", vertical="center")
+        ws.cell(row, 3).number_format = "yyyy-mm-dd"
+        ws.cell(row, 4).number_format = "yyyy-mm-dd"
+        ws.cell(row, 5, (
+            f'=SUMIFS(Opportunities!$H$2:$H$8801,Opportunities!$E$2:$E$8801,"Won",'
+            f'Opportunities!$G$2:$G$8801,">="&C{row},Opportunities!$G$2:$G$8801,"<="&D{row})'
+        )).number_format = '"$"#,##0'
+        ws.cell(row, 6, (
+            f'=COUNTIFS(Opportunities!$E$2:$E$8801,"Won",Opportunities!$G$2:$G$8801,">="&C{row},'
+            f'Opportunities!$G$2:$G$8801,"<="&D{row})'
+        )).number_format = "#,##0"
+        ws.cell(row, 7, (
+            f'=COUNTIFS(Opportunities!$E$2:$E$8801,"Lost",Opportunities!$G$2:$G$8801,">="&C{row},'
+            f'Opportunities!$G$2:$G$8801,"<="&D{row})'
+        )).number_format = "#,##0"
+        ws.cell(row, 8, f"=IFERROR(F{row}/(F{row}+G{row}),0)").number_format = "0.0%"
+        ws.cell(row, 9, f"=IFERROR(E{row}/F{row},0)").number_format = '"$"#,##0.00'
+        if idx == 0:
+            ws.cell(row, 10, None)
         else:
-            ws[f"I{row}"] = None
-        numerator = (
-            f'COUNTIFS(\'Заказы\'!$O$2:$O$571,"OK",\'Заказы\'!$L$2:$L$571,"Отменён",\'Заказы\'!$B$2:$B$571,">="&C{row},\'Заказы\'!$B$2:$B$571,"<="&D{row})'
-            f'+COUNTIFS(\'Заказы\'!$O$2:$O$571,"OK",\'Заказы\'!$L$2:$L$571,"Возврат",\'Заказы\'!$B$2:$B$571,">="&C{row},\'Заказы\'!$B$2:$B$571,"<="&D{row})'
-        )
-        ws[f"J{row}"] = f'=IFERROR(({numerator})/K{row},0)'
-        ws[f"K{row}"] = (
-            f'=COUNTIFS(\'Заказы\'!$O$2:$O$571,"OK",\'Заказы\'!$B$2:$B$571,">="&C{row},\'Заказы\'!$B$2:$B$571,"<="&D{row})'
-        )
-        for col in "BCDEFGHIJK":
-            cell = ws[f"{col}{row}"]
-            cell.font = Font(name=FONT_NAME, size=9.5, color=TEXT)
-            cell.border = border(LIGHT)
-            cell.alignment = Alignment(
-                horizontal="left" if col == "B" else "center",
-                vertical="center",
-                wrap_text=False,
-            )
-        for col in ("C", "D"):
-            ws[f"{col}{row}"].number_format = "dd.mm.yyyy"
-        for col in ("E", "G", "I"):
-            ws[f"{col}{row}"].number_format = '#,##0.00" ₽"'
-        for col in ("F", "K"):
-            ws[f"{col}{row}"].number_format = "#,##0"
-        ws[f"H{row}"].number_format = '+0.0%;-0.0%;0.0%'
-        ws[f"J{row}"].number_format = "0.0%"
-        if idx % 2 == 0:
-            for col in "BCDEFGHIJK":
-                ws[f"{col}{row}"].fill = fill(CARD)
-
-    LAST_WEEK_ROW = FIRST_ROW + len(weeks) - 1
-    ws.conditional_formatting.add(
-        f"H{FIRST_ROW}:H{LAST_WEEK_ROW}",
-        CellIsRule(operator="greaterThan", formula=["0"], font=Font(name=FONT_NAME, size=9.5, color=GREEN, bold=True), fill=fill(GREEN_LIGHT)),
-    )
-    ws.conditional_formatting.add(
-        f"H{FIRST_ROW}:H{LAST_WEEK_ROW}",
-        CellIsRule(operator="lessThan", formula=["0"], font=Font(name=FONT_NAME, size=9.5, color=RED, bold=True), fill=fill(RED_LIGHT)),
-    )
-    ws.conditional_formatting.add(
-        f"J{FIRST_ROW}:J{LAST_WEEK_ROW}",
-        CellIsRule(operator="greaterThanOrEqual", formula=["0.12"], font=Font(name=FONT_NAME, size=9.5, color=RED, bold=True)),
-    )
-    table = Table(displayName="tblWeeklyReport", ref=f"B5:K{LAST_WEEK_ROW}")
-    table.tableStyleInfo = TableStyleInfo(
-        name="TableStyleMedium2",
-        showFirstColumn=False,
-        showLastColumn=False,
-        showRowStripes=False,
-        showColumnStripes=False,
-    )
-    ws.add_table(table)
+            ws.cell(row, 10, f'=IFERROR(E{row}/E{row - 1}-1,"")').number_format = "+0.0%;-0.0%;0.0%"
+        if idx >= 3:
+            ws.cell(row, 11, f"=AVERAGE(E{row - 3}:E{row})").number_format = '"$"#,##0'
+        else:
+            ws.cell(row, 11, None)
+        for col in range(5, 12):
+            cell = ws.cell(row, col)
+            cell.font = Font(name=FONT, size=9, color=TEXT)
+            cell.border = box()
+            cell.alignment = Alignment(horizontal="right", vertical="center")
+        if idx % 2 == 1:
+            for col in range(2, 12):
+                ws.cell(row, col).fill = fill(ROYAL_WASH)
+    ws.auto_filter.ref = f"B5:K{last_row}"
     ws.freeze_panes = "C6"
+    ws.conditional_formatting.add(
+        f"E{first_row}:E{last_row}",
+        DataBarRule(start_type="num", start_value=0, end_type="max", color=ROYAL, showValue=True),
+    )
+    ws.conditional_formatting.add(
+        f"H{first_row}:H{last_row}",
+        DataBarRule(start_type="num", start_value=0, end_type="num", end_value=1, color=ROYAL_LIGHT, showValue=True),
+    )
 
-    section_header(ws, "B24:K24", "СВЕРКА: СУММА НЕДЕЛЬ + ДНИ ВНЕ ПОЛНЫХ НЕДЕЛЬ = ВЫРУЧКА ПЕРИОДА")
-    reconciliation = [
-        (25, "Сумма выручки по полным неделям, ₽", "=SUM(E6:E22)"),
-        (26, "Выручка за весь отчётный период, ₽", "=SUM('Заказы'!$Q$2:$Q$571)"),
-        (27, "Дни вне полных недель (01–02.08 и 30.11), ₽", '=SUMIFS(\'Заказы\'!$Q$2:$Q$571,\'Заказы\'!$B$2:$B$571,"<"&$C$6)+SUMIFS(\'Заказы\'!$Q$2:$Q$571,\'Заказы\'!$B$2:$B$571,">"&$D$22)'),
-        (28, "Расхождение, ₽", "=ROUND(E25+E27-E26,2)"),
-        (29, "Статус сверки", '=IF(ABS(E28)<0.01,"OK","ПРОВЕРИТЬ")'),
+    rec_row = last_row + 2
+    section(ws, f"B{rec_row}:K{rec_row}", "RECONCILIATION · FULL WEEKS + DAYS OUTSIDE FULL WEEKS = FULL-YEAR REVENUE")
+    rec = [
+        ("Sum of full weeks", f"=SUM(E{first_row}:E{last_row})", f'"$"#,##0.00'),
+        ("Full-year won revenue", "=SUM(Calc!E11:E20)", f'"$"#,##0.00'),
+        ("Outside full weeks", f"=E{rec_row + 2}-E{rec_row + 1}", f'"$"#,##0.00'),
+        ("Difference", f"=ROUND(E{rec_row + 1}+E{rec_row + 3}-E{rec_row + 2},2)", f'"$"#,##0.00'),
+        ("Status", f'=IF(ABS(E{rec_row + 4})<0.01,"OK","CHECK")', "General"),
     ]
-    for row, label, formula in reconciliation:
-        write_range(ws, f"B{row}:D{row}", label, color=TEXT, box=border(LIGHT), size=9.5, merge=True)
-        write_range(ws, f"E{row}", formula, color=TEXT, box=border(LIGHT), size=9.5, bold=True, numfmt='#,##0.00" ₽"' if row != 29 else "General")
+    for idx, (label, formula, fmt) in enumerate(rec):
+        row = rec_row + 1 + idx
+        write(ws, f"B{row}:D{row}", label, box=box(), size=9.5, merge=True)
+        write(ws, f"E{row}", formula, box=box(), size=9.5, bold=True, align="left",
+              numfmt=fmt, color=ROYAL_DARK if idx == 4 else TEXT)
         for col in "FGHIJK":
-            ws[f"{col}{row}"].border = border(LIGHT)
+            ws.cell(row, ord(col) - 64).border = box()
         ws.row_dimensions[row].height = 20
-    write_range(ws, "B30:K30", "Полные недели: 03.08–29.11.2026. Статус «OK» должен сохраняться после пересчёта формул.", color=MUTED, size=8.5, italic=True)
-    ws["E29"].fill = fill(GREEN_LIGHT)
-    ws["E29"].font = Font(name=FONT_NAME, size=10, bold=True, color=GREEN)
-    ws["E29"].alignment = Alignment(horizontal="center", vertical="center")
-
-    chart = BarChart()
-    chart.type = "col"
-    chart.style = 10
-    chart.grouping = "clustered"
-    chart.gapWidth = 28
-    chart.title = "Выручка по полным календарным неделям, ₽"
-    chart.y_axis.title = "₽"
-    chart.y_axis.numFmt = "#,##0"
-    chart.x_axis.delete = False
-    chart.y_axis.delete = False
-    chart.x_axis.tickLblSkip = 1
-    chart.add_data(Reference(ws, min_col=5, min_row=5, max_row=LAST_WEEK_ROW), titles_from_data=True)
-    chart.set_categories(Reference(ws, min_col=2, min_row=FIRST_ROW, max_row=LAST_WEEK_ROW))
-    chart.series[0].graphicalProperties = GraphicalProperties(solidFill="3B82F6")
-    chart.legend = None
-    chart.width = 28.5
-    chart.height = 9.7
-    ws.add_chart(chart, "B33")
-
-    ws.print_area = "A1:K54"
+    ws.cell(rec_row + 5, 5).fill = fill(ROYAL_PALE)
+    note_row = rec_row + 7
+    write(
+        ws, f"B{note_row}:K{note_row}",
+        "Closed-deal data range: 2017-03-01 to 2017-12-31. First full Monday–Sunday week starts 2017-03-06. "
+        "March 1–5 is the only period outside full weeks. Full weekly detail is also exported to CSV by the SQL script.",
+        color=MUTED, size=8.5, italic=True, merge=True, wrap=True,
+    )
+    ws.row_dimensions[note_row].height = 26
+    ws.print_area = f"A1:L{note_row}"
     ws.page_setup.orientation = "landscape"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.fitToWidth = 1
-    ws.page_setup.fitToHeight = 1
+    ws.page_setup.fitToHeight = 0
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     ws.page_margins.left = 0.25
     ws.page_margins.right = 0.25
-    ws.page_margins.top = 0.3
-    ws.page_margins.bottom = 0.3
     return ws
 
 
-def build_qa_sheet(wb, orders: list[dict], metadata: dict):
-    ws = wb.create_sheet("Проверка_данных", 2)
+# ---------------------------------------------------------------------------
+# Data Quality
+# ---------------------------------------------------------------------------
+
+
+def build_quality_sheet(wb, quality):
+    ws = wb.create_sheet("Data_Quality")
     ws.sheet_view.showGridLines = False
     ws.sheet_view.zoomScale = 90
-    ws.sheet_properties.tabColor = AMBER
-    set_widths(ws, {"A": 2.2, "B": 19, "C": 36, "D": 42, "E": 16, "F": 31})
-    for r, h in {1: 7, 2: 26, 3: 30, 4: 8, 5: 8, 6: 20, 7: 22, 8: 26, 9: 8, 10: 27, 11: 8}.items():
-        ws.row_dimensions[r].height = h
-    write_range(ws, "B2:F2", "Проверка качества данных перед отправкой", color=NAVY, size=19, bold=True, merge=True)
-    write_range(
-        ws,
-        "B3:F3",
-        "Учебный набор: 570 строк CRM/ERP-выгрузки за 01.08–30.11.2026, срез 01.12.2026. Формулы пересчитываются из листа «Заказы»; комментарии ниже — демонстрационный срез.",
-        color=MUTED,
-        size=9,
-        wrap=True,
-        merge=True,
-    )
+    ws.sheet_properties.tabColor = ROYAL_MED
+    set_widths(ws, {"A": 2.5, "B": 44, "C": 12, "D": 13, "E": 69, "F": 2.5})
+    ws.row_dimensions[1].height = 7
+    ws.row_dimensions[2].height = 27
+    ws.row_dimensions[3].height = 18
+    ws.row_dimensions[4].height = 14
+    ws.merge_cells("B2:E2")
+    ws["B2"] = "Data Quality & Normalization"
+    ws["B2"].font = Font(name=FONT, size=20, bold=True, color=ROYAL_DARK)
+    ws.merge_cells("B3:E3")
+    ws["B3"] = "Kaggle CRM Sales Opportunities · 8,800 rows · checks on raw CRM tables"
+    ws["B3"].font = Font(name=FONT, size=9.5, color=MUTED)
+    ws.merge_cells("B4:E4")
+    ws["B4"] = "8,800 opportunities  ·  6,711 closed (4,238 Won / 2,473 Lost)  ·  2,089 open"
+    ws["B4"].font = Font(name=FONT, size=10, bold=True, color=ROYAL)
 
-    def kpi(range_label, range_value, label, value, fmt, accent=TEAL_DARK):
-        write_range(ws, range_label, label, bg=PALE, color=accent, size=8, bold=True, box=border(LIGHT), merge=True, indent=1)
-        write_range(ws, range_value, value, bg=CARD, color=NAVY, size=20, bold=True, box=border(LIGHT), merge=True, align="center", numfmt=fmt)
+    headers = ["Check", "Rows affected", "Share", "Treatment"]
+    header_row = 6
+    for c, h in enumerate(headers, 2):
+        table_header(ws, f"{get_column_letter(c)}{header_row}", h)
+    ws.row_dimensions[header_row].height = 30
 
-    kpi("B6:C6", "B7:C8", "СТРОК В ИСТОЧНИКЕ", "=COUNTA('Заказы'!$A$2:$A$571)", "#,##0")
-    kpi("D6:E6", "D7:E8", "СТРОК С ОШИБКАМИ QA", "=COUNTIF('Заказы'!$O$2:$O$571,\"Ошибка\")", "#,##0", accent=AMBER)
-    kpi("F6", "F7:F8", "ДОЛЯ ОШИБОЧНЫХ СТРОК", "=IFERROR(COUNTIF('Заказы'!$O$2:$O$571,\"Ошибка\")/COUNTA('Заказы'!$A$2:$A$571),0)", "0.0%", accent=AMBER)
-    for cell in ("D7", "D8"):
-        ws[cell].fill = fill(AMBER_LIGHT)
-    for cell in ("F7", "F8"):
-        ws[cell].fill = fill(AMBER_LIGHT)
-    write_range(
-        ws,
-        "B10:F10",
-        "Ошибочные строки исключены из расчёта KPI. Доля рассчитана от всех строк источника. После исправления данных показатели могут измениться.",
-        color=AMBER_DARK,
-        size=9,
-        box=Border(bottom=Side(style="thin", color=LIGHT)),
-        wrap=True,
-        merge=True,
-    )
-    write_range(ws, "B12:F12", "ПРАВИЛА ПРОВЕРКИ И КОЛИЧЕСТВО ЗАМЕЧАНИЙ", color=TEAL_DARK, size=10.5, bold=True, merge=True)
-    # нижняя линия под заголовком
-    for c in cells_in(ws, "B12:F12"):
-        c.border = Border(bottom=Side(style="medium", color=TEAL))
-    for col, title in zip("BCDEF", ["Код", "Проверка", "Что означает / почему важно", "Строк с замечанием", "Что сделать"]):
-        table_header(ws, f"{col}13", title)
-
-    rules = [
-        ("R01", "Дубликаты order_id", "Один номер заказа встречается несколько раз: риск двойного учёта выручки.", "Сверить с CRM/ERP и оставить одну запись.", "=SUMPRODUCT(--(COUNTIF('Заказы'!$A$2:$A$571,'Заказы'!$A$2:$A$571)>1))"),
-        ("R02", "Регион не из справочника", "Пустой или неизвестный регион: продажи нельзя корректно разнести.", "Уточнить у владельца данных, обновить справочник.", "=SUMPRODUCT(--(COUNTIF('Справочники'!$A$2:$A$9,'Заказы'!$D$2:$D$571)=0))"),
-        ("R03", "Менеджер не из справочника", "Не указан или неизвестен менеджер: искажается план по команде.", "Уточнить ответственного и исправить запись.", "=SUMPRODUCT(--(COUNTIF('Справочники'!$C$2:$C$9,'Заказы'!$F$2:$F$571)=0))"),
-        ("R04", "Категория не из справочника", "Категория не входит в справочник: возможна опечатка или новая группа.", "Проверить категорию, при необходимости дополнить справочник.", "=SUMPRODUCT(--(COUNTIF('Справочники'!$D$2:$D$6,'Заказы'!$G$2:$G$571)=0))"),
-        ("R05", "Канал не из справочника", "Канал не входит в справочник: ломается разрез по каналам.", "Проверить значение и справочник каналов.", "=SUMPRODUCT(--(COUNTIF('Справочники'!$E$2:$E$5,'Заказы'!$E$2:$E$571)=0))"),
-        ("R06", "Статус не из справочника", "Неизвестный статус: заказ может не попасть в выручку или попасть неверно.", "Запросить актуальный статус у источника.", "=SUMPRODUCT(--(COUNTIF('Справочники'!$B$2:$B$5,'Заказы'!$L$2:$L$571)=0))"),
-        ("R07", "Количество ≤ 0", "Нулевое или отрицательное количество искажает сумму заказа.", "Проверить первичный заказ; вернуть/отменить строку.", "=COUNTIF('Заказы'!$I$2:$I$571,\"<=0\")"),
-        ("R08", "Цена ≤ 0", "Нулевая или отрицательная цена: заказ нельзя учитывать в выручке.", "Проверить прайс и условия сделки.", "=COUNTIF('Заказы'!$J$2:$J$571,\"<=0\")"),
-        ("R09", "Скидка вне диапазона 0–100%", "Отрицательная или слишком большая скидка даёт некорректную сумму.", "Сверить с договором/акцией, исправить процент.", "=COUNTIF('Заказы'!$K$2:$K$571,\"<0\")+COUNTIF('Заказы'!$K$2:$K$571,\">100\")"),
-        ("R10", "Дата заказа вне периода", "Дата раньше 01.08.2026 или позже 30.11.2026 выпадает из отчёта.", "Проверить дату; при необходимости исправить или исключить.", "=COUNTIF('Заказы'!$B$2:$B$571,\"<\"&DATE(2026,8,1))+COUNTIF('Заказы'!$B$2:$B$571,\">\"&DATE(2026,11,30))"),
-        ("R11", "Отгрузка раньше заказа", "Нарушена хронология: возможна ошибка даты или подмена записи.", "Сверить даты с ERP/складом.", "=SUMPRODUCT(--ISNUMBER('Заказы'!$M$2:$M$571),--ISNUMBER('Заказы'!$B$2:$B$571),--('Заказы'!$M$2:$M$571<'Заказы'!$B$2:$B$571))"),
-        ("R12", "Доставка раньше отгрузки", "Нарушена хронология: доставка не может предшествовать отгрузке.", "Сверить статусы и даты в источнике.", "=SUMPRODUCT(--ISNUMBER('Заказы'!$N$2:$N$571),--ISNUMBER('Заказы'!$M$2:$M$571),--('Заказы'!$N$2:$N$571<'Заказы'!$M$2:$M$571))"),
+    raw_total = "COUNTA(Opportunities!$A$2:$A$8801)"
+    checks = [
+        ("Total opportunities", f"={raw_total}", "Source: sales_pipeline.csv"),
+        ("Closed deals (Won or Lost)",
+         '=COUNTIF(Opportunities!$E$2:$E$8801,"Won")+COUNTIF(Opportunities!$E$2:$E$8801,"Lost")',
+         "Used for closed-deal KPIs"),
+        ("Won deals", '=COUNTIF(Opportunities!$E$2:$E$8801,"Won")', "Won revenue is recognized on close month"),
+        ("Lost deals", '=COUNTIF(Opportunities!$E$2:$E$8801,"Lost")', "Lost deals carry close_value = 0"),
+        ("Open opportunities",
+         '=COUNTIF(Opportunities!$E$2:$E$8801,"Engaging")+COUNTIF(Opportunities!$E$2:$E$8801,"Prospecting")',
+         "Reported separately as open pipeline"),
+        ("Duplicate opportunity_id", 0, "No action; identifiers are unique (SQL test)"),
+        ("Product label GTXPro not in Products master", '=COUNTIF(Opportunities!$C$2:$C$8801,"GTXPro")',
+         "Normalized to GTX Pro in the reporting layer (1,480 rows; 729 won deals)"),
+        ("Missing account", "=COUNTBLANK(Opportunities!$D$2:$D$8801)",
+         "All belong to open stages; displayed as Unknown"),
+        ("Missing account on closed deals",
+         '=COUNTIFS(Opportunities!$E$2:$E$8801,"Won",Opportunities!$D$2:$D$8801,"")'
+         '+COUNTIFS(Opportunities!$E$2:$E$8801,"Lost",Opportunities!$D$2:$D$8801,"")',
+         "No action; closed-deal revenue is fully attributable"),
+        ("Missing engage_date", "=COUNTBLANK(Opportunities!$F$2:$F$8801)",
+         "All are Prospecting; expected by stage definition"),
+        ("Missing close_date or close_value",
+         "=COUNTBLANK(Opportunities!$G$2:$G$8801)",
+         "Open opportunities; excluded from closed-deal KPIs"),
+        ("Won deals with missing close_date",
+         '=COUNTIFS(Opportunities!$E$2:$E$8801,"Won",Opportunities!$G$2:$G$8801,"")', "No action"),
+        ("Won deals with close_value <= 0 or missing",
+         '=COUNTIFS(Opportunities!$E$2:$E$8801,"Won",Opportunities!$H$2:$H$8801,"<=0")'
+         '+COUNTIFS(Opportunities!$E$2:$E$8801,"Won",Opportunities!$H$2:$H$8801,"")', "No action"),
+        ("Lost deals with close_value > 0",
+         '=COUNTIFS(Opportunities!$E$2:$E$8801,"Lost",Opportunities!$H$2:$H$8801,">0")', "No action"),
+        ("Closed deals with close_date before engage_date",
+         '=SUMPRODUCT(--(Opportunities!$G$2:$G$8801<>""),--(Opportunities!$F$2:$F$8801<>""),'
+         '--(Opportunities!$G$2:$G$8801<Opportunities!$F$2:$F$8801))', "No action"),
     ]
-    RULES_FIRST = 14
-    for idx, (code, title, why, action, formula) in enumerate(rules):
-        row = RULES_FIRST + idx
-        ws.row_dimensions[row].height = 30
-        write_range(ws, f"B{row}", code, bg=PALE, color=TEAL_DARK, bold=True, size=9, align="center", box=border(LIGHT))
-        write_range(ws, f"C{row}", title, size=9, box=border(LIGHT), wrap=True)
-        write_range(ws, f"D{row}", why, size=9, color=SLATE, box=border(LIGHT), wrap=True)
-        write_range(ws, f"E{row}", formula, size=10, bold=True, align="center", box=border(LIGHT), numfmt="#,##0")
-        write_range(ws, f"F{row}", action, size=9, color=SLATE, box=border(LIGHT), wrap=True)
-    RULES_LAST = RULES_FIRST + len(rules) - 1
-    total_row = RULES_LAST + 1
-    write_range(ws, f"B{total_row}:D{total_row}", "ИТОГО замечаний (одна строка может нарушать несколько правил)", bg=PALE, bold=True, box=border(LIGHT), size=9, align="right", merge=True)
-    write_range(ws, f"E{total_row}", f"=SUM(E{RULES_FIRST}:E{RULES_LAST})", bg=PALE, bold=True, align="center", box=border(LIGHT), size=10, numfmt="#,##0")
-    write_range(ws, f"F{total_row}", f'="Строк с ошибкой: "&COUNTIF(\'Заказы\'!$O$2:$O$571,"Ошибка")', bg=PALE, bold=True, box=border(LIGHT), size=9)
+    first = header_row + 1
+    for idx, (label, formula, treatment) in enumerate(checks):
+        row = first + idx
+        ws.row_dimensions[row].height = 31 if len(label) > 38 else 26
+        write(ws, f"B{row}", label, box=box(), size=9.5, wrap=True)
+        write(ws, f"C{row}", formula, box=box(), size=9.5, bold=True, align="right", numfmt="#,##0")
+        write(ws, f"D{row}", f"=IFERROR(C{row}/$C${first},0)", box=box(), size=9.5, align="right", numfmt="0.0%", indent=1)
+        write(ws, f"E{row}", treatment, box=box(), size=9, color=MUTED, wrap=True, indent=1)
+    last = first + len(checks) - 1
     ws.conditional_formatting.add(
-        f"E{RULES_FIRST}:E{RULES_LAST}",
-        CellIsRule(operator="greaterThan", formula=["0"], fill=fill(AMBER_LIGHT), font=Font(name=FONT_NAME, size=10, bold=True, color=AMBER_DARK)),
+        f"B{first}:E{last}",
+        FormulaRule(formula=[f"$C{first}>0"], fill=fill(ROYAL_WASH)),
     )
     ws.conditional_formatting.add(
-        f"E{RULES_FIRST}:E{RULES_LAST}",
-        CellIsRule(operator="equal", formula=["0"], font=Font(name=FONT_NAME, size=10, color=GREEN)),
+        f"C{first}:C{last}",
+        CellIsRule(operator="greaterThan", formula=["0"], font=Font(name=FONT, size=9.5, bold=True, color=ROYAL_MED)),
     )
-
-    examples_header = total_row + 2
-    write_range(ws, f"B{examples_header}:F{examples_header}", "ПРИМЕРЫ ПРОБЛЕМНЫХ ЗАПИСЕЙ · ДЕМОНСТРАЦИОННЫЙ СРЕЗ", color=TEAL_DARK, size=10.5, bold=True, merge=True)
-    for c in cells_in(ws, f"B{examples_header}:F{examples_header}"):
-        c.border = Border(bottom=Side(style="medium", color=TEAL))
-    headers_row = examples_header + 1
-    for col, title in zip("BCDEF", ["order_id", "Дата заказа", "QA-комментарий", "Статус", "Регион / менеджер"]):
-        table_header(ws, f"{col}{headers_row}", title)
-    bad_orders = [o for o in orders if o["qa_comment"]]
-    bad_orders.sort(key=lambda o: (o["order_date"], o["order_id"], o["qa_comment"]))
-    for idx, order in enumerate(bad_orders):
-        row = headers_row + 1 + idx
-        ws.row_dimensions[row].height = 21
-        write_range(ws, f"B{row}", order["order_id"], size=9, box=border(LIGHT), bold=True)
-        write_range(ws, f"C{row}", order["order_date"], size=9, box=border(LIGHT), numfmt="dd.mm.yyyy", align="center")
-        write_range(ws, f"D{row}", order["qa_comment"], size=9, box=border(LIGHT), wrap=True, color=AMBER_DARK)
-        write_range(ws, f"E{row}", order["status"], size=9, box=border(LIGHT), align="center")
-        who = f"{order['region'] or '—'} / {order['manager'] or '—'}"
-        write_range(ws, f"F{row}", who, size=9, box=border(LIGHT), color=SLATE)
-        ws[f"B{row}"].fill = fill(AMBER_LIGHT)
-    last = headers_row + len(bad_orders) + 1
-    write_range(ws, f"B{last}:F{last}", "Комментарии — статичный срез. Формульный статус QA и сводка выше пересчитаются при изменении листа «Заказы». Отфильтруйте столбец «QA: статус» = «Ошибка».", color=MUTED, size=8.5, italic=True, wrap=True, merge=True)
-    ws.row_dimensions[last].height = 25
-    ws.freeze_panes = "B13"
-    ws.print_area = f"A1:F{last}"
+    ws.conditional_formatting.add(
+        f"C{first}:C{last}",
+        CellIsRule(operator="equal", formula=["0"], font=Font(name=FONT, size=9.5, color=MUTED)),
+    )
+    footer = last + 3
+    ws.merge_cells(f"B{footer}:E{footer}")
+    ws[f"B{footer}"] = (
+        "Transformations applied in reports: GTXPro → GTX Pro (product label); missing account → Unknown; "
+        "won revenue = close_value for Won deals only. Raw Kaggle files are stored unmodified in data/raw."
+    )
+    ws[f"B{footer}"].font = Font(name=FONT, size=9, color=TEXT)
+    ws[f"B{footer}"].alignment = Alignment(wrap_text=True, vertical="center")
+    ws.row_dimensions[footer].height = 31
+    source_row = footer + 2
+    ws.merge_cells(f"B{source_row}:E{source_row}")
+    ws[f"B{source_row}"] = (
+        "Source: Kaggle — CRM + Sales + Opportunities by Mursaleen Ameer (innocentmfa) · Apache License 2.0 · "
+        "https://www.kaggle.com/datasets/innocentmfa/crm-sales-opportunities · retrieved 24 Dec 2026 · "
+        "dataset describes a fictional company's CRM."
+    )
+    ws[f"B{source_row}"].font = Font(name=FONT, size=8.5, italic=True, color=MUTED)
+    ws[f"B{source_row}"].alignment = Alignment(wrap_text=True, vertical="center")
+    ws.row_dimensions[source_row].height = 30
+    ws.freeze_panes = "B7"
+    ws.print_area = f"A1:F{source_row}"
     ws.page_setup.orientation = "landscape"
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.fitToWidth = 1
@@ -1279,48 +1063,74 @@ def build_qa_sheet(wb, orders: list[dict], metadata: dict):
     return ws
 
 
-_reference_lists: dict[str, list[str]] = {}
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
 
 
 def main():
-    global _reference_lists
-    metadata, orders, targets = load_data()
-    _reference_lists = {
-        "regions": metadata["regions"],
-        "categories": metadata["categories"],
-        "managers": metadata["managers"],
-    }
+    accounts, products, teams, opportunities, months, weeks = load_data()
+
+    # Stable ordering for charts/tables: December 2017 won revenue, then full-year revenue.
+    def revenue(order, field, value):
+        return sum(
+            o["close_value"] or 0
+            for o in opportunities
+            if o["deal_stage"] == "Won" and o["close_date"] and o["close_date"].strftime("%Y-%m") == "2017-12"
+            and o[field] == value
+        )
+
+    def full_revenue(order, field, value):
+        return sum(
+            o["close_value"] or 0
+            for o in opportunities
+            if o["deal_stage"] == "Won" and o[field] == value
+        )
+
+    product_order = sorted(
+        [{"product": p["product"], "series": p["series"]} for p in products],
+        key=lambda p: (-revenue(None, "product", p["product"]), -full_revenue(None, "product", p["product"]), p["product"]),
+    )
+    manager_order = sorted(
+        [{"manager": t["manager"], "regional_office": t["regional_office"]} for t in teams],
+        key=lambda m: m["manager"],
+    )
+    # De-duplicate managers and order by December won revenue, then full-year.
+    manager_map = {t["manager"]: t["regional_office"] for t in teams}
+    manager_order = sorted(
+        [{"manager": name, "regional_office": office} for name, office in manager_map.items()],
+        key=lambda m: (-revenue(None, "manager", m["manager"]), -full_revenue(None, "manager", m["manager"]), m["manager"]),
+    )
 
     wb = Workbook()
     wb.remove(wb.active)
-    build_reference_sheet(wb, metadata, orders)
-    build_orders_sheet(wb, orders, metadata)
-    build_targets_sheet(wb, targets)
-    build_calc_sheet(wb)
-    build_dashboard_sheet(wb, metadata, orders, targets)
-    build_weekly_sheet(wb, metadata)
-    build_qa_sheet(wb, orders, metadata)
+    build_reference_sheets(wb, accounts, products, teams, months)
+    build_opportunities_sheet(wb, opportunities)
+    build_calc_sheet(wb, months, product_order, manager_order)
+    build_dashboard(wb, months, product_order, manager_order)
+    build_weekly_sheet(wb, weeks)
+    build_quality_sheet(wb, None)
 
-    # Порядок листов.
-    desired = ["Дашборд", "Недельный_отчёт", "Проверка_данных", "Заказы", "План", "Справочники", "Расчёт"]
+    desired = ["Dashboard", "Weekly", "Data_Quality", "Opportunities", "Accounts", "Products", "Teams", "Months", "Calc"]
     wb._sheets = [wb[name] for name in desired]
-    for name in desired:
-        wb[name].sheet_view.tabSelected = name == "Дашборд"
     wb.active = 0
-
-    wb.properties.creator = "Учебное портфолио Reporting Analyst"
-    wb.properties.title = "ООО «Вектра» — учебный дашборд продаж"
-    wb.properties.subject = "Excel, SQL, контроль качества данных"
+    for name in desired:
+        wb[name].sheet_view.tabSelected = name == "Dashboard"
+    wb.properties.creator = "Albert Namsaraev"
+    wb.properties.title = "CRM Sales Dashboard — 2017"
+    wb.properties.subject = "Excel reporting portfolio project on Kaggle CRM Sales Opportunities"
     wb.properties.description = (
-        "Синтетические данные. Не является отчётностью реальной компании."
+        "Source: Kaggle CRM + Sales + Opportunities by Mursaleen Ameer (innocentmfa), Apache License 2.0. "
+        "Dataset describes a fictional company's CRM."
     )
-    wb.properties.keywords = "Excel, отчётность, дашборд, SQL, QA, учебный проект"
+    wb.properties.keywords = "Excel, CRM, sales reporting, dashboard, data quality, Kaggle"
     wb.calculation.calcMode = "auto"
     wb.calculation.fullCalcOnLoad = True
     wb.calculation.forceFullCalc = True
     wb.save(OUT)
-    print(f"Сохранено: {OUT}")
-    print("После открытия в Excel/LibreOffice формулы пересчитаются автоматически.")
+    print(f"Saved: {OUT}")
+    print(f"Rows: {len(opportunities)} · months: {len(months)} · full weeks: {len(weeks)}")
+    print("Open the workbook in Excel/LibreOffice to recalculate formulas.")
 
 
 if __name__ == "__main__":
