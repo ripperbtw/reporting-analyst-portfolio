@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "SemanticModel",
+    "displayName": "CRM Sales Dashboard"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "1296c5ff-cc8e-44f1-bd1c-2cd888f7793e"
+  }
+}

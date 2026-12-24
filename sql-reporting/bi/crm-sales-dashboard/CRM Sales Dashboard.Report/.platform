@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "Report",
+    "displayName": "CRM Sales Dashboard"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "584eccff-d59c-4a89-962a-452a308b3f00"
+  }
+}

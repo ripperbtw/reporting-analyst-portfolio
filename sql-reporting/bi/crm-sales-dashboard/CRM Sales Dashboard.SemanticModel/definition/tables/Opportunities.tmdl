@@ -1,0 +1,156 @@
+table Opportunities
+	lineageTag: c2420713-5856-5c1b-8b4b-efaa492bf413
+
+	measure 'Won Revenue' = SUM ( Opportunities[won_revenue] )
+		formatString: $#,##0
+		displayFolder: Key measures
+		lineageTag: a28639a2-e7b2-5835-a41f-f251f8ada75e
+
+	measure 'Won Deals' = SUM ( Opportunities[won_deal] )
+		formatString: #,##0
+		displayFolder: Key measures
+		lineageTag: 5b5ab40f-0abb-5004-874f-c79f1d6fd3b2
+
+	measure 'Lost Deals' = SUM ( Opportunities[lost_deal] )
+		formatString: #,##0
+		displayFolder: Key measures
+		lineageTag: b20fb394-05b4-5996-820c-759bee9844af
+
+	measure 'Win Rate' = DIVIDE ( [Won Deals], [Won Deals] + [Lost Deals] )
+		formatString: 0.0%
+		displayFolder: Key measures
+		lineageTag: b8292a47-40c1-59b4-8520-cc55f5869ffe
+
+	measure 'Avg Deal Size' = DIVIDE ( [Won Revenue], [Won Deals] )
+		formatString: $#,##0.00
+		displayFolder: Key measures
+		lineageTag: 25676b60-e550-5542-b4a4-647b6c675199
+
+	measure 'Closed Deals' = [Won Deals] + [Lost Deals]
+		formatString: #,##0
+		displayFolder: Key measures
+		lineageTag: d6552fe1-330b-5d4c-972d-f60733e148ec
+
+	column opportunity_id
+		dataType: string
+		isHidden
+		lineageTag: 2c3af955-dac4-5146-aca0-dfdf2f0e3d7d
+		summarizeBy: none
+		sourceColumn: opportunity_id
+
+	column close_date
+		dataType: dateTime
+		isHidden
+		formatString: yyyy-mm-dd
+		lineageTag: e420daff-631e-532f-aea1-6ed242f7baca
+		summarizeBy: none
+		sourceColumn: close_date
+
+		variation Variation
+			isDefault
+			relationship: d547cd44-5642-43ca-a63f-89f48e03c979
+			defaultHierarchy: LocalDateTable_4d8c213a-2523-425f-a7d9-091b82b5c182.'Date Hierarchy'
+
+		annotation UnderlyingDateTimeDataType = Date
+
+	column close_month
+		dataType: string
+		lineageTag: b9274120-1fb9-58c2-987a-f237363557c9
+		summarizeBy: none
+		sourceColumn: close_month
+
+	column regional_office
+		dataType: string
+		lineageTag: cb65e599-517c-509e-a3d5-e783fc981f43
+		summarizeBy: none
+		sourceColumn: regional_office
+
+	column manager
+		dataType: string
+		lineageTag: 8ed77259-89d3-5e92-9d19-02834ddfcf63
+		summarizeBy: none
+		sourceColumn: manager
+
+	column product
+		dataType: string
+		lineageTag: 620ba2ab-a890-599d-8e6a-65ed6f7e1641
+		summarizeBy: none
+		sourceColumn: product
+
+	column account
+		dataType: string
+		isHidden
+		lineageTag: e7db8ca5-29dd-5e59-b8d6-126979a22370
+		summarizeBy: none
+		sourceColumn: account
+
+	column sector
+		dataType: string
+		lineageTag: d6be8180-2e2e-55f8-ad27-d4384e27ff46
+		summarizeBy: none
+		sourceColumn: sector
+
+	column deal_stage
+		dataType: string
+		isHidden
+		lineageTag: b7ff07d8-1daf-5344-a8a6-5fe74a8b03e3
+		summarizeBy: none
+		sourceColumn: deal_stage
+
+	column close_value
+		dataType: double
+		isHidden
+		formatString: $#,##0.00
+		lineageTag: 460e8d7b-eb5d-5614-8503-1abea4fdf83b
+		summarizeBy: sum
+		sourceColumn: close_value
+
+		annotation SummarizationSetBy = Automatic
+
+	column won_revenue
+		dataType: double
+		isHidden
+		formatString: $#,##0.00
+		lineageTag: 5ba7ae25-ebe8-53ee-8782-86b5a352813c
+		summarizeBy: sum
+		sourceColumn: won_revenue
+
+		annotation SummarizationSetBy = Automatic
+
+	column won_deal
+		dataType: int64
+		isHidden
+		lineageTag: 9a8b2fda-acf6-571a-91f7-b20b4aa0e73b
+		summarizeBy: sum
+		sourceColumn: won_deal
+
+		annotation SummarizationSetBy = Automatic
+
+	column lost_deal
+		dataType: int64
+		isHidden
+		lineageTag: 1d4be19d-2c91-5b43-ae26-9ac2bcdcb4af
+		summarizeBy: sum
+		sourceColumn: lost_deal
+
+		annotation SummarizationSetBy = Automatic
+
+	column cycle_days
+		dataType: int64
+		isHidden
+		lineageTag: 47a67148-6225-5b55-9014-9dd5c66f25b6
+		summarizeBy: sum
+		sourceColumn: cycle_days
+
+		annotation SummarizationSetBy = Automatic
+
+	partition Opportunities = m
+		mode: import
+		source =
+				let
+				    Source = Csv.Document(File.Contents(DataFolder & "opportunities.csv"), [Delimiter=",", Columns=14, Encoding=65001, QuoteStyle=QuoteStyle.Csv]),
+				    Promoted = Table.PromoteHeaders(Source, [PromoteAllScalars=true]),
+				    Typed = Table.TransformColumnTypes(Promoted, {{"opportunity_id", type text}, {"close_date", type date}, {"close_month", type text}, {"regional_office", type text}, {"manager", type text}, {"product", type text}, {"account", type text}, {"sector", type text}, {"deal_stage", type text}, {"close_value", type number}, {"won_revenue", type number}, {"won_deal", Int64.Type}, {"lost_deal", Int64.Type}, {"cycle_days", Int64.Type}})
+				in
+				    Typed
+

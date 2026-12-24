@@ -1,48 +1,74 @@
 # CRM Sales Reporting Portfolio
 
-Excel and SQL reporting projects built on the public **Kaggle CRM Sales Opportunities** dataset.
+Two reporting projects on the same public **Kaggle CRM Sales Opportunities** dataset.
 
-![CRM Sales Dashboard preview](excel-report/dashboard-preview.png)
+![CRM Sales Dashboard — Excel](excel-report/dashboard-preview.png)
 
 ## Projects
 
-| Project | Tools | What it shows |
+| Project | Method | What it shows |
 |---|---|---|
-| [CRM Sales Dashboard](excel-report/README.md) | Excel, formulas, charts, data validation | Closed revenue, win rate, deal size, monthly and weekly trends, office/product/manager performance, data-quality checks |
-| [CRM Sales Reporting](sql-reporting/README.md) | SQLite, SQL, Python | Cleaning layer, monthly and weekly KPIs, slice reports, open pipeline, validation queries and tests |
+| [CRM Sales Dashboard](excel-report/README.md) | **Excel + Power Query + PivotTables** | Power Query cleans six source queries; 8 PivotTables, 3 PivotCharts and a month slicer drive the dashboard, monthly, weekly and quality views |
+| [CRM Sales Reporting](sql-reporting/README.md) | **SQL + Power BI** | SQLite view and 8 SQL queries prepare the reporting mart; a Power BI Project with TMDL model, 6 DAX measures and an interactive `Sales Overview` page presents it |
+
+![Power BI dashboard](sql-reporting/bi/dashboard-preview.png)
 
 ## Key numbers
 
 - **8,800** opportunities: **6,711** closed (4,238 Won / 2,473 Lost) and **2,089** open.
 - 2017 won revenue: **$10,005,534**; win rate **63.2%**; average deal size **$2,360.91**.
 - December 2017: **$1,131,573** won revenue, **511** won deals, **78.5%** win rate, average deal **$2,214.43**.
-- **14** automated tests pass: 7 SQL tests and 7 Excel/SQL consistency checks.
 - Weekly reconciliation: 43 full weeks + 5 days outside full weeks = full-year revenue, difference **$0**.
+- The Excel workbook has 6 Power Query definitions, 8 PivotTables and 3 charts. The Power BI page has 10 visuals and a working month slicer; the default selection is `2017-12`.
+
+## Design notes — how I prefer reports to look
+
+I find reports easier to read when the layout stays quiet:
+
+- **White background, one blue accent.** Royal blue `#1D4ED8` marks titles, headers, bars and selected values; dark royal `#1E3A8A` carries important numbers. Everything else is white, pale blue or muted grey.
+- **No decorative underlines.** Section headings rely on colour, weight and spacing instead of lines. Table borders are kept minimal; fills separate areas.
+- **Keep a gradient where it helps.** Weekly Won revenue uses a soft royal-blue gradient data bar. Its scale is capped at 900,000 so the longest bar uses less than half the cell and the right-aligned number stays readable. The gradient is a cue for magnitude, not decoration.
+- **Light hierarchy.** Small blue labels sit above large numbers; card backgrounds are pale `#EFF6FF`, not white with heavy outlines. Chart axes are small and grey, series are a single blue, and gridlines are quiet.
+- **Few numbers, well placed.** KPI cards show the main result; detail lives in monthly, weekly, manager or SQL tables. Values are right-aligned and use one decimal convention.
+- **Show the month once.** Excel uses a month slicer at the top right; Power BI uses a dropdown slicer. In both, the month filter drives the cards and selected-month views while the monthly trend still shows the full year.
+
+### How that is implemented
+
+- **Excel:** white sheets, no heading underlines or bottom rules; royal-blue headings; pale blue KPI label bands and alternating `#F7FAFF` rows; header fills in `#1D4ED8`. The weekly `Won revenue` range carries the only gradient data bar. Pivot headers and chart titles use the same palette. Formatting code lives in [excel-report/build_power_query_workbook.py](excel-report/build_power_query_workbook.py).
+- **Power BI:** white page, pale blue KPI cards, royal-blue bars and table header, dark-blue card values, no borders or shadows, muted grey axis labels hidden where direct labels are used. Month slicer defaults to December and has `NoFilter` interaction with the monthly trend. Formatting is stored in the PBIR visual files.
+- **Resume:** same palette; heading rules and underlines removed.
 
 ## Data
 
 Source: **CRM + Sales + Opportunities** by Mursaleen Ameer (`innocentmfa`) on Kaggle — <https://www.kaggle.com/datasets/innocentmfa/crm-sales-opportunities>.
 
-License: **Apache License 2.0**. Raw files are stored unmodified in `data/raw/`. The Kaggle page describes the data as a fictional company's CRM. See [data/README.md](data/README.md) for provenance, fields and quality notes.
+License: **Apache License 2.0**. Raw files are stored unmodified in `data/raw/`. The Kaggle page describes a fictional company's CRM. See [data/README.md](data/README.md) for provenance, fields and quality notes.
 
-## Run
+## Run and verify
 
 ```bash
 python -m pip install -r requirements.txt
 python sql-reporting/build_database.py
 python sql-reporting/run_reports.py
+python sql-reporting/export_bi_data.py
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-The Excel workbook in the repository is already recalculated. To rebuild it: `python excel-report/build_workbook.py`, then open it in Excel or LibreOffice to refresh formulas.
+Rebuilding the Excel workbook requires Windows with Microsoft Excel 2021 or newer:
+
+```bash
+python excel-report/build_power_query_workbook.py
+```
+
+Open the Power BI project in Power BI Desktop: [CRM Sales Dashboard.pbip](sql-reporting/bi/crm-sales-dashboard/CRM%20Sales%20Dashboard.pbip). If data is not cached, click **Refresh**.
 
 ## Structure
 
 ```text
-data/                 raw Kaggle files, source metadata, license, data notes
-excel-report/         workbook, builder script, previews, README
-sql-reporting/        SQLite schema, queries, runner, CSV outputs, report
-tests/                SQL and Excel consistency tests
+data/          raw Kaggle files, source metadata, license, data notes
+excel-report/  Power Query + PivotTable workbook, builder, previews, README
+sql-reporting/ SQLite schema, queries, outputs, SQL → Power BI project
+tests/         SQL, Excel package and BI project checks
 ```
 
 ## License

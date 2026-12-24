@@ -1,0 +1,21 @@
+model Model
+	culture: en-US
+	defaultPowerBIDataSourceVersion: powerBI_V3
+	discourageImplicitMeasures
+	sourceQueryCulture: en-US
+	dataAccessOptions
+		legacyRedirects
+		returnErrorValuesAsNull
+
+annotation PBI_ProTooling = ["DevMode"]
+
+annotation PBI_QueryOrder = ["Opportunities","DataFolder"]
+
+annotation __PBI_TimeIntelligenceEnabled = 1
+
+ref table Opportunities
+ref table DateTableTemplate_5b5a94b7-8b1e-476f-a7a7-cebf310c2877
+ref table LocalDateTable_4d8c213a-2523-425f-a7d9-091b82b5c182
+
+ref cultureInfo en-US
+

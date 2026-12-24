@@ -1,51 +1,68 @@
-# CRM Sales Dashboard — Excel
+# CRM Sales Dashboard — Excel + Power Query + PivotTables
 
-An Excel reporting workbook built from the public Kaggle CRM Sales Opportunities dataset.
+An Excel 2021 workbook built on the public Kaggle CRM Sales Opportunities dataset. Power Query loads and cleans the CSV files; PivotTables calculate the KPIs; PivotCharts, a slicer and a months table present the results.
 
 **Workbook:** [crm-sales-dashboard.xlsx](crm-sales-dashboard.xlsx)  
-**Preview:** [dashboard-preview.png](dashboard-preview.png) · [weekly-preview.png](weekly-preview.png) · [data-quality-preview.png](data-quality-preview.png)
+**Preview:** [dashboard](dashboard-preview.png) · [monthly](monthly-preview.png) · [weekly](weekly-preview.png) · [data quality](data-quality-preview.png)
 
-## Workbook
+![CRM Sales Dashboard preview](dashboard-preview.png)
 
-| Sheet | Content |
-|---|---|
-| **Dashboard** | Four KPI cards, full-year line, three charts, manager table and metric definitions. Month selector in `H4`. |
-| **Weekly** | 43 complete Monday–Sunday weeks: won revenue, won/lost deals, win rate, average deal, week-over-week change, 4-week average and reconciliation. |
-| **Data_Quality** | Formula-driven checks on raw data and the treatment of each issue. |
-| **Opportunities** | 8,800 source rows plus derived columns for product, manager, office, account, sales cycle and close month. |
-| **Accounts / Products / Teams / Months** | Source lookup tables and reporting calendar. |
-| **Calc** | Formula engine used by the dashboard and weekly report. |
+## How it works
 
-## How to use it
+```text
+data/raw/*.csv
+      │
+      ▼
+Power Query (6 queries)
+  Products, Teams, Accounts, Opportunities,
+  ClosedOpportunities, WeeklyData
+      │
+      ▼
+PivotCaches → PivotTables (8) → PivotCharts (3), slicer, dashboard formulas
+```
 
-1. Open the workbook and go to **Dashboard**.
-2. Choose a month in cell **H4** (`2017-03` … `2017-12`). KPI cards, office/product charts and the manager table update.
-3. **Weekly** shows complete calendar weeks only. The reconciliation block at the bottom confirms the full-year total.
-4. **Data_Quality** lists the real data issues: 1,480 rows use the label `GTXPro` instead of `GTX Pro`, 1,425 open opportunities have no account, and 500 Prospecting opportunities have no `engage_date`. Open deals lack close date/value by definition.
+### Power Query
 
-## Key definitions
+- Loads the five raw CSVs; the raw files stay unchanged in `../data/raw/`.
+- Promotes headers and sets data types.
+- Joins `sales_team` attributes and product series to the pipeline.
+- Normalizes `GTXPro` → `GTX Pro`.
+- Adds `account_filled`, `cycle_days`, `close_month`, `won_revenue`, `won_deal`, `lost_deal`, `closed_deal`, `week_start` and `full_week`.
+- Builds `ClosedOpportunities` (6,711 closed deals) and `WeeklyData` (closed deals in complete Monday–Sunday weeks), each with a readable `week_label`.
 
-- **Won revenue:** `close_value` for deals closed as `Won` in the selected close month.
-- **Win rate:** `Won / (Won + Lost)`.
-- **Average deal size:** won revenue divided by won deals.
-- **Sales cycle:** `close_date − engage_date` in days, when both dates exist.
+The data folder is held in a one-cell table: **Parameters!A2**. If you move the project, update that cell and click **Data → Refresh All**.
 
-## Data quality and normalization
+### PivotTables
 
-- `GTXPro` → `GTX Pro`: all 1,480 affected rows are included in product reporting.
-- Missing account → `Unknown`: applies to open opportunities only; every closed deal has an account.
-- `Lost` deals have `close_value = 0`; open opportunities have no close date or value and are excluded from closed-deal KPIs.
-- Raw Kaggle files are stored unchanged in `../data/raw/`.
+| PivotTable | Source query | Purpose |
+|---|---|---|
+| `pvtMonthly` | ClosedOpportunities | Monthly KPI table with grand total |
+| `pvtWeekly` | WeeklyData | 43 full weeks with grand total |
+| `pvtTrend` | ClosedOpportunities | Monthly won revenue for the 2017 trend chart |
+| `pvtKPI` | ClosedOpportunities | Base totals for the four dashboard KPI cards |
+| `pvtOffice` | ClosedOpportunities | Regional-office chart |
+| `pvtProduct` | ClosedOpportunities | Product chart |
+| `pvtManager` / `pvtManagerDash` | ClosedOpportunities | Manager detail (source and dashboard table) |
+
+The month slicer controls `pvtKPI`, `pvtOffice`, `pvtProduct` and `pvtManagerDash`. `pvtTrend` shares a separate PivotCache so the monthly trend always shows all ten months. Win rate and average deal size are small formulas beside the PivotTable totals. The default slicer selection is **2017-12**.
+
+### Design
+
+White background, one royal-blue accent (`#1D4ED8`), royal-blue headings, pale blue card fills, no decorative underlines. The weekly Won revenue cells keep a soft blue **gradient data bar**, with its scale limited to 900,000 so the right-aligned numbers stay readable. The full memo is in the [portfolio README](../README.md#design-notes).
+
+### Data quality
+
+The `Data_Quality` sheet is a snapshot of the checks on the raw data: 8,800 opportunities, 6,711 closed, 1,480 `GTXPro` labels normalized, 1,425 missing accounts on open deals, 500 missing `engage_date` on Prospecting deals. The raw CSVs are never edited.
 
 ## Rebuild
 
-From the repository root:
+Requires Windows and Microsoft Excel 2021 (or newer) plus the packages in `../requirements.txt`.
 
-```bash
-python -m pip install -r requirements.txt
-python excel-report/build_workbook.py
+```powershell
+python -m pip install -r ..\requirements.txt
+python build_power_query_workbook.py
 ```
 
-After rebuilding, open the workbook in Excel or LibreOffice to recalculate the formulas. The committed workbook is already recalculated.
+The builder uses Excel COM automation so the saved workbook contains real Power Query definitions, PivotCaches, PivotTables, slicers and PivotCharts. The committed workbook is already refreshed and contains cached values.
 
-Source: Kaggle — CRM + Sales + Opportunities by Mursaleen Ameer (`innocentmfa`), Apache License 2.0. The dataset describes a fictional company's CRM.
+Source: Kaggle — CRM + Sales + Opportunities by Mursaleen Ameer (`innocentmfa`), Apache License 2.0. Dataset describes a fictional company's CRM.

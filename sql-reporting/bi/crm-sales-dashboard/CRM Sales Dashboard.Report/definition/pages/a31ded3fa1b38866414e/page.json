@@ -1,0 +1,15 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/page/2.1.0/schema.json",
+  "name": "a31ded3fa1b38866414e",
+  "displayName": "Sales Overview",
+  "displayOption": "FitToPage",
+  "height": 720,
+  "width": 1280,
+  "visualInteractions": [
+    {
+      "source": "e3a58d883508f3f22e07",
+      "target": "7a965eb1606a1ec235ea",
+      "type": "NoFilter"
+    }
+  ]
+}

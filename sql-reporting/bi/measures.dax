@@ -1,0 +1,26 @@
+-- DAX measures used in CRM Sales Dashboard.pbip
+-- Table: Opportunities (closed deals exported from SQL view v_opportunities)
+
+Won Revenue =
+SUM ( Opportunities[won_revenue] )
+-- formatString: $#,##0
+
+Won Deals =
+SUM ( Opportunities[won_deal] )
+-- formatString: #,##0
+
+Lost Deals =
+SUM ( Opportunities[lost_deal] )
+-- formatString: #,##0
+
+Win Rate =
+DIVIDE ( [Won Deals], [Won Deals] + [Lost Deals] )
+-- formatString: 0.0%
+
+Avg Deal Size =
+DIVIDE ( [Won Revenue], [Won Deals] )
+-- formatString: $#,##0.00
+
+Closed Deals =
+[Won Deals] + [Lost Deals]
+-- formatString: #,##0

@@ -1,0 +1,5 @@
+relationship d547cd44-5642-43ca-a63f-89f48e03c979
+	joinOnDateBehavior: datePartOnly
+	fromColumn: Opportunities.close_date
+	toColumn: LocalDateTable_4d8c213a-2523-425f-a7d9-091b82b5c182.Date
+

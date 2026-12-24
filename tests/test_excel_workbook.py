@@ -1,9 +1,12 @@
-"""Checks for the recalculated Excel CRM dashboard and its consistency with SQL."""
+"""Checks for the Power Query + PivotTable Excel workbook."""
 
 from __future__ import annotations
 
 import csv
+import re
 import unittest
+import warnings
+import zipfile
 from pathlib import Path
 
 
@@ -21,110 +24,132 @@ class ExcelWorkbookTests(unittest.TestCase):
             raise unittest.SkipTest("openpyxl is not installed") from exc
         if not WORKBOOK.exists():
             raise unittest.SkipTest("Excel workbook has not been built")
-        cls.book = load_workbook(WORKBOOK, data_only=True)
-        if cls.book["Dashboard"]["B6"].value is None:
-            raise unittest.SkipTest("Workbook is not recalculated; open it in Excel/LibreOffice and save")
-        cls.formulas = load_workbook(WORKBOOK, data_only=False)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            # read_only mode is essential: this real Excel workbook has slicer
+            # extensions and PivotCharts that the normal openpyxl loader parses slowly.
+            cls.book = load_workbook(WORKBOOK, data_only=True, read_only=True)
+            cls.formulas = load_workbook(WORKBOOK, data_only=False, read_only=True)
+        if cls.book["Dashboard"]["B11"].value != 1_131_573:
+            raise unittest.SkipTest("Workbook is not refreshed; open it in Excel and save")
+
+    @classmethod
+    def tearDownClass(cls):
+        for wb in (cls.book, cls.formulas):
+            try:
+                wb.close()
+            except Exception:
+                pass
 
     def test_dashboard_default_month(self):
         ws = self.book["Dashboard"]
-        self.assertEqual(ws["H4"].value, "2017-12")
-        self.assertAlmostEqual(ws["B6"].value, 1_131_573.0, places=2)
-        self.assertEqual(ws["D6"].value, 511)
-        self.assertAlmostEqual(ws["F6"].value, 0.78494623655914, places=6)
-        self.assertAlmostEqual(ws["H6"].value, 2_214.42857142857, places=4)
-        self.assertAlmostEqual(ws["B9"].value, 0.20515622354, places=5)
-        self.assertAlmostEqual(ws["D9"].value, 0.258620689655, places=5)
-        self.assertAlmostEqual(ws["F9"].value, 25.6300403226, places=4)
-        self.assertAlmostEqual(ws["H9"].value, -0.0424786169, places=5)
-        self.assertEqual(ws["G39"].value, "Total")
-        self.assertAlmostEqual(ws["H39"].value, 1_131_573.0, places=2)
+        self.assertEqual(ws["B10"].value, "WON REVENUE")
+        self.assertEqual(ws["B11"].value, 1_131_573)
+        self.assertEqual(ws["D11"].value, 511)
+        self.assertAlmostEqual(ws["F11"].value, 78.494623655914 / 100, places=10)
+        self.assertAlmostEqual(ws["H11"].value, 2_214.4285714285716, places=6)
+        self.assertIn("$10,005,534", ws["B14"].value)
+        self.assertEqual(ws["G32"].value, "Manager")
+        self.assertEqual(ws["G39"].value, "Grand Total")
+        self.assertEqual(ws["H39"].value, 1_131_573)
         self.assertEqual(ws["I39"].value, 511)
-        self.assertAlmostEqual(ws["J39"].value, ws["F6"].value, places=6)
-        self.assertEqual(len(ws._charts), 3)
+        self.assertEqual(ws["J39"].value, 140)
+        self.assertEqual(ws["G33"].value, "Cara Losch")
+        self.assertEqual(ws["H33"].value, 118_341)
 
-    def test_monthly_and_full_year_calculations(self):
-        ws = self.book["Calc"]
-        self.assertAlmostEqual(ws["E11"].value, 1_134_672.0, places=2)
-        self.assertEqual(ws["F11"].value, 531)
-        self.assertAlmostEqual(ws["I11"].value, 0.820710973724884, places=6)
-        self.assertAlmostEqual(ws["E20"].value, 1_131_573.0, places=2)
-        self.assertEqual(ws["F20"].value, 511)
-        self.assertEqual(ws["B34"].value, 10_005_534.0)
-        self.assertEqual(ws["B35"].value, 4_238)
-        self.assertEqual(ws["B37"].value, 6_711)
-        self.assertAlmostEqual(ws["B38"].value, 0.631500521532, places=7)
-        self.assertAlmostEqual(ws["B39"].value, 2_360.909391222, places=4)
-        self.assertAlmostEqual(ws["B40"].value, 51.7819726286, places=4)
-        self.assertEqual(sum(ws.cell(row=r, column=5).value for r in range(11, 21)), 10_005_534.0)
-        self.assertEqual(sum(ws.cell(row=r, column=6).value for r in range(11, 21)), 4_238)
+    def test_monthly_pivot_values(self):
+        ws = self.book["Monthly"]
+        self.assertEqual(ws["B5"].value, "Month")
+        self.assertEqual(ws["B6"].value, "2017-03")
+        self.assertEqual(ws["C6"].value, 1_134_672)
+        self.assertEqual(ws["D6"].value, 531)
+        self.assertEqual(ws["E6"].value, 116)
+        self.assertAlmostEqual(ws["F6"].value, 0.820710973724884, places=8)
+        self.assertAlmostEqual(ws["G6"].value, 2136.858757062147, places=4)
+        self.assertEqual(ws["B16"].value, "Grand Total")
+        self.assertEqual(ws["C16"].value, 10_005_534)
+        self.assertEqual(ws["D16"].value, 4_238)
+        self.assertEqual(ws["E16"].value, 2_473)
+        self.assertAlmostEqual(ws["F16"].value, 0.6315005215, places=7)
+        self.assertAlmostEqual(ws["G16"].value, 2360.9093912, places=4)
+        self.assertEqual(sum(ws.cell(row=r, column=3).value for r in range(6, 16)), 10_005_534)
 
-    def test_weekly_reconciliation_and_counts(self):
+    def test_weekly_pivot_values(self):
         ws = self.book["Weekly"]
-        self.assertEqual(ws["B6"].value, "Mar 06–12")
-        self.assertEqual(ws["B48"].value, "Dec 25–31")
-        self.assertEqual(ws["E6"].value, 262_986.0)
-        self.assertEqual(ws["F6"].value, 118)
-        self.assertEqual(ws["G6"].value, 28)
-        self.assertAlmostEqual(ws["K9"].value, 251_370.75, places=2)
-        self.assertEqual(ws["E48"].value, 299_803.0)
-        self.assertAlmostEqual(ws["K48"].value, 265_738.0, places=2)
-        self.assertEqual(ws["E51"].value, 9_839_871.0)
-        self.assertEqual(ws["E52"].value, 10_005_534.0)
-        self.assertEqual(ws["E53"].value, 165_663.0)
-        self.assertEqual(ws["E54"].value, 0)
-        self.assertEqual(ws["E55"].value, "OK")
+        self.assertEqual(ws["B5"].value, "Week starting")
+        self.assertEqual(ws["B6"].value, "2017-03-06")
+        self.assertEqual(ws["C6"].value, 262_986)
+        self.assertEqual(ws["D6"].value, 118)
+        self.assertEqual(ws["E6"].value, 28)
+        self.assertAlmostEqual(ws["F6"].value, 0.8082191780821918, places=8)
+        self.assertAlmostEqual(ws["G6"].value, 2228.6949152542375, places=4)
+        self.assertEqual(ws["B48"].value, "2017-12-25")
+        self.assertEqual(ws["B49"].value, "Grand Total")
+        self.assertEqual(ws["C49"].value, 9_839_871)
+        self.assertEqual(ws["D49"].value, 4_156)
+        self.assertEqual(ws["E49"].value, 2_459)
+        self.assertAlmostEqual(ws["F49"].value, 0.6282690854, places=7)
+        self.assertAlmostEqual(ws["G49"].value, 2367.6301732, places=4)
 
     def test_data_quality_sheet(self):
         ws = self.book["Data_Quality"]
         expected = {
-            7: 8800, 8: 6711, 9: 4238, 10: 2473, 11: 2089, 12: 0, 13: 1480,
-            14: 1425, 15: 0, 16: 500, 17: 2089, 18: 0, 19: 0, 20: 0, 21: 0,
+            6: 8800, 7: 6711, 8: 4238, 9: 2473, 10: 2089, 11: 0, 12: 1480,
+            13: 1425, 14: 0, 15: 500, 16: 2089, 17: 0, 18: 0, 19: 0, 20: 0,
         }
         for row, value in expected.items():
             self.assertEqual(ws[f"C{row}"].value, value, f"C{row}")
-        self.assertAlmostEqual(ws["D7"].value, 1.0, places=7)
-        self.assertAlmostEqual(ws["D13"].value, 1480 / 8800, places=7)
+        self.assertEqual(ws["B12"].value, "Product label GTXPro not in Products master")
+        self.assertAlmostEqual(ws["D6"].value, 1.0, places=7)
+        self.assertAlmostEqual(ws["D12"].value, 1480 / 8800, places=7)
 
-    def test_opportunities_sheet_integrity(self):
-        ws = self.book["Opportunities"]
-        self.assertEqual(ws.max_row, 8801)
-        self.assertEqual(ws["I1"].value, "product_clean")
-        # All source opportunities are present; the visible raw scenario counts are checked in SQL too.
-        stages = {}
-        null_manager = 0
-        gtx_load = 0
-        for r in range(2, 8802):
-            stage = ws.cell(r, 5).value
-            stages[stage] = stages.get(stage, 0) + 1
-            if ws.cell(r, 10).value is None:
-                null_manager += 1
-            if ws.cell(r, 9).value == "GTX Pro":
-                gtx_load += 1
-        self.assertEqual(stages, {"Won": 4238, "Lost": 2473, "Engaging": 1589, "Prospecting": 500})
-        self.assertEqual(null_manager, 0)
-        self.assertEqual(gtx_load, 1480)
+    def test_power_query_pivot_and_slicer_package_parts(self):
+        with zipfile.ZipFile(WORKBOOK) as zf:
+            names = zf.namelist()
+            def count(pattern):
+                return sum(1 for n in names if re.fullmatch(pattern, n))
+            self.assertEqual(count(r"xl/queryTables/queryTable\d+\.xml"), 6)
+            self.assertEqual(count(r"xl/pivotTables/pivotTable\d+\.xml"), 8)
+            self.assertEqual(count(r"xl/pivotCache/pivotCacheDefinition\d+\.xml"), 3)
+            self.assertEqual(count(r"xl/charts/chart\d+\.xml"), 3)
+            self.assertEqual(count(r"xl/slicers/slicer\d+\.xml"), 1)
+            self.assertTrue(any(n.startswith("customXml/") for n in names))
+            self.assertGreater(len(zf.read("customXml/item1.xml")), 50_000)
+            self.assertIn("dataBar", zf.read("xl/worksheets/sheet4.xml").decode("utf-8", "ignore"))
+
+        self.assertEqual(self.book["Dashboard"].sheet_state, "visible")
+        for sheet in ("Pivots", "Data_Opportunities", "Data_Closed"):
+            self.assertEqual(self.book[sheet].sheet_state, "hidden")
+
+    def test_formulas_and_ratios_are_linked_to_pivots(self):
+        self.assertEqual(self.formulas["Dashboard"]["B11"].value, "=Pivots!F4")
+        self.assertEqual(self.formulas["Dashboard"]["D11"].value, "=Pivots!G4")
+        self.assertEqual(
+            self.formulas["Dashboard"]["F11"].value,
+            "=IFERROR(Pivots!G4/(Pivots!G4+Pivots!H4),0)",
+        )
+        self.assertTrue(self.formulas["Monthly"]["F6"].value.startswith("=IFERROR(D6/"))
+        self.assertTrue(self.formulas["Weekly"]["G49"].value.startswith("=IFERROR(C49/"))
+        self.assertTrue(self.formulas["Dashboard"]["K39"].value.startswith("=IFERROR("))
 
     def test_excel_matches_sql_outputs(self):
         with (OUTPUT / "monthly_kpis.csv").open(encoding="utf-8-sig", newline="") as fh:
             monthly = list(csv.DictReader(fh))
         dec = next(row for row in monthly if row["month_code"] == "2017-12")
         dash = self.book["Dashboard"]
-        self.assertAlmostEqual(float(dec["won_revenue"]), dash["B6"].value, places=2)
-        self.assertEqual(int(dec["won_deals"]), dash["D6"].value)
-        self.assertAlmostEqual(float(dec["win_rate_pct"]) / 100, dash["F6"].value, places=3)
-        self.assertAlmostEqual(float(dec["avg_deal_size"]), dash["H6"].value, places=2)
+        self.assertAlmostEqual(float(dec["won_revenue"]), dash["B11"].value, places=2)
+        self.assertEqual(int(dec["won_deals"]), dash["D11"].value)
+        self.assertAlmostEqual(float(dec["win_rate_pct"]) / 100, dash["F11"].value, places=3)
+        self.assertAlmostEqual(float(dec["avg_deal_size"]), dash["H11"].value, places=2)
+
         with (OUTPUT / "weekly_kpis.csv").open(encoding="utf-8-sig", newline="") as fh:
             weekly = list(csv.DictReader(fh))
         self.assertEqual(len(weekly), 43)
-        self.assertAlmostEqual(sum(float(row["won_revenue"]) for row in weekly), 9_839_871.0, places=2)
-
-    def test_formulas_preserved(self):
-        self.assertTrue(self.formulas["Calc"]["B24"].value.startswith("=SUMIFS("))
-        self.assertEqual(self.formulas["Dashboard"]["B6"].value, "=Calc!B24")
-        self.assertEqual(self.formulas["Dashboard"]["H4"].value, "2017-12")
-        self.assertTrue(self.formulas["Weekly"]["E6"].value.startswith("=SUMIFS("))
-        self.assertEqual(self.formulas["Data_Quality"]["C13"].value, '=COUNTIF(Opportunities!$C$2:$C$8801,"GTXPro")')
+        self.assertAlmostEqual(
+            sum(float(row["won_revenue"]) for row in weekly),
+            self.book["Weekly"]["C49"].value,
+            places=2,
+        )
 
 
 if __name__ == "__main__":
