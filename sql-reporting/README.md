@@ -17,7 +17,7 @@ python sql-reporting/export_bi_data.py
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-Only the Python standard library is required for the SQL part. `build_database.py` creates `reporting.db` from the raw Kaggle CSVs and `schema.sql`. `run_reports.py` runs every query, writes CSV files and `output/report.md`, and checks report totals. `export_bi_data.py` rebuilds the SQLite database and writes the closed-deal reporting mart to `bi/data/opportunities.csv`.
+Only the Python standard library is required for the SQL part. `build_database.py` creates `reporting.db` from the raw Kaggle CSVs and `schema.sql`. `run_reports.py` runs every query, writes CSV files and `output/report.md`, and checks report totals. `export_bi_data.py` rebuilds the SQLite database, writes the closed-deal reporting mart to `bi/data/opportunities.csv`, and points the Power BI model's `DataFolder` at your local checkout.
 
 ## SQL files
 
@@ -47,7 +47,7 @@ The project in [`bi/crm-sales-dashboard`](bi/crm-sales-dashboard) is a real Powe
 - **Model:** one `Opportunities` table, six DAX measures: `Won Revenue`, `Won Deals`, `Lost Deals`, `Win Rate`, `Avg Deal Size`, `Closed Deals`.
 - **Report:** `Sales Overview` page — four KPI cards, a month dropdown slicer, monthly revenue column chart, regional-office bar chart, product bar chart and manager table.
 - **Interaction:** the slicer defaults to `2017-12` and filters the cards and selected-month visuals. The monthly trend ignores the slicer (visual interaction `NoFilter`) so it always shows all ten months.
-- **Open:** double-click `CRM Sales Dashboard.pbip` in Power BI Desktop. If the data is not cached, click **Refresh**. `DataFolder` in the semantic model points to `sql-reporting/bi/data/`; if the folder moves, update that text parameter in Power Query Editor.
+- **Open:** after cloning, run `python sql-reporting/export_bi_data.py` once (or `python sql-reporting/bi/set_data_folder.py` if the mart already exists). This sets the model's `DataFolder` to your local absolute path, because Power BI requires one. Then open `CRM Sales Dashboard.pbip` in Power BI Desktop and click **Refresh** if the data is not loaded. The committed TMDL contains only a neutral placeholder, not a personal path.
 
 In a company this SQL layer would normally be a warehouse view and the BI model would connect straight to it; this portfolio uses a CSV mart export so the project can be opened without a database server.
 

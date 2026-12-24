@@ -30,7 +30,7 @@ PivotCaches → PivotTables (8) → PivotCharts (3), slicer, dashboard formulas
 - Adds `account_filled`, `cycle_days`, `close_month`, `won_revenue`, `won_deal`, `lost_deal`, `closed_deal`, `week_start` and `full_week`.
 - Builds `ClosedOpportunities` (6,711 closed deals) and `WeeklyData` (closed deals in complete Monday–Sunday weeks), each with a readable `week_label`.
 
-The data folder is held in a one-cell table: **Parameters!A2**. If you move the project, update that cell and click **Data → Refresh All**.
+The data folder is a one-cell table **Parameters!A2** whose value is a formula: it derives `../data/raw` from the saved workbook's own location. Keep the workbook in `excel-report/` inside the repository; no path editing is needed. Click **Data → Refresh All** after opening.
 
 ### PivotTables
 

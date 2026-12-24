@@ -6,9 +6,15 @@ The second portfolio project: SQL prepares the reporting mart, then Power BI pre
 
 ## Open the report
 
-1. Open **Power BI Desktop**.
-2. Open [crm-sales-dashboard/CRM Sales Dashboard.pbip](crm-sales-dashboard/CRM%20Sales%20Dashboard.pbip).
-3. If data is not shown yet, click **Refresh**. The project is a Power BI Project (PBIP): TMDL semantic model + PBIR report files, not a screenshot or a static image.
+Power BI's file connector requires an absolute path, so after cloning the repository point the model at your checkout once:
+
+```bash
+python sql-reporting/export_bi_data.py
+```
+
+This writes the SQL mart and runs [set_data_folder.py](set_data_folder.py), which sets `DataFolder` in the TMDL model to your local `sql-reporting/bi/data/` folder. If the mart already exists, `python sql-reporting/bi/set_data_folder.py` does just the path update.
+
+Then open [crm-sales-dashboard/CRM Sales Dashboard.pbip](crm-sales-dashboard/CRM%20Sales%20Dashboard.pbip) in **Power BI Desktop** and click **Refresh** if data is not shown yet. The project is a Power BI Project (PBIP): TMDL semantic model + PBIR report files, not a screenshot or a static image.
 
 The default month is **2017-12**. Change it with the **Month** dropdown. The three KPI visuals below respond with the selected month, while the monthly trend always shows all ten months of 2017.
 
@@ -30,7 +36,7 @@ In production, Power BI would connect directly to the warehouse view. Here the h
 ## Semantic model
 
 - One imported table: `Opportunities` (14 columns, 6,711 rows)
-- Data folder parameter: `DataFolder` → `sql-reporting/bi/data/` (edit in Power Query Editor if you move the project)
+- Data folder parameter: `DataFolder` → your local `sql-reporting/bi/data/` (set by `set_data_folder.py`; the committed TMDL contains a neutral placeholder, not a personal path)
 - Six measures in [measures.dax](measures.dax), all with explicit names and formats
 - Dates auto-marked by Power BI; the report uses the text `close_month` (`2017-03` … `2017-12`) for predictable ordering
 
@@ -62,6 +68,7 @@ bi/
 │   ├── CRM Sales Dashboard.pbip
 │   ├── CRM Sales Dashboard.Report/          PBIR report definition
 │   └── CRM Sales Dashboard.SemanticModel/   TMDL model + measures
+├── set_data_folder.py              point the model at this checkout
 ├── measures.dax
 ├── dashboard-preview.png
 └── README.md

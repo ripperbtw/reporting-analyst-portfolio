@@ -1,4 +1,4 @@
-expression DataFolder = "C:/Users/LECOO/Documents/reporting-career-kit/02-portfolio-repo/sql-reporting/bi/data/" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]
+expression DataFolder = "C:/path/to/reporting-analyst-portfolio/sql-reporting/bi/data/" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]
 	lineageTag: 45fca95a-e38f-5304-860b-3243a29d1616
 
 	annotation PBI_ResultType = Text

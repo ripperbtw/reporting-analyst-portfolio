@@ -60,7 +60,7 @@ Rebuilding the Excel workbook requires Windows with Microsoft Excel 2021 or newe
 python excel-report/build_power_query_workbook.py
 ```
 
-Open the Power BI project in Power BI Desktop: [CRM Sales Dashboard.pbip](sql-reporting/bi/crm-sales-dashboard/CRM%20Sales%20Dashboard.pbip). If data is not cached, click **Refresh**.
+`export_bi_data.py` also sets the Power BI model's `DataFolder` to your local checkout, because Power BI's file connector needs an absolute path. Then open [CRM Sales Dashboard.pbip](sql-reporting/bi/crm-sales-dashboard/CRM%20Sales%20Dashboard.pbip) in Power BI Desktop and click **Refresh** if data is not shown yet. The Excel workbook finds `data/raw` automatically from its saved location — no path edit is needed.
 
 ## Structure
 

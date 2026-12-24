@@ -5,6 +5,7 @@ Run from any directory:
 
 The SQLite database is rebuilt from the raw Kaggle files first, then the closed
 deals from v_opportunities are written to bi/data/opportunities.csv.
+The Power BI model's DataFolder parameter is pointed at this checkout too.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ import sqlite3
 from pathlib import Path
 
 from build_database import build_database
+from set_data_folder import set_data_folder
 
 HERE = Path(__file__).resolve().parent
 BI_DATA = HERE / "bi" / "data"
@@ -59,6 +61,8 @@ def main() -> None:
 
     print(f"Wrote {len(rows):,} closed opportunities to {OUT}")
     print(f"Rows: {len(rows):,}; columns: {len(columns)}")
+    folder = set_data_folder()
+    print(f"Power BI DataFolder -> {folder}")
 
 
 if __name__ == "__main__":

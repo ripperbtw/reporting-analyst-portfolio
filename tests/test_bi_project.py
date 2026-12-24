@@ -117,6 +117,12 @@ class BiProjectTests(unittest.TestCase):
         self.assertIn("#EFF6FF", combined)
         # No decorative underline settings in visual JSON
         self.assertNotIn('"underline"', combined.lower())
+        # the published project must not expose a local user path
+        expression = (MODEL / "expressions.tmdl").read_text(encoding="utf-8")
+        self.assertNotIn("C:/Users/", expression)
+        self.assertNotIn("C:\\Users\\", expression)
+        self.assertIn("C:/path/to/reporting-analyst-portfolio/sql-reporting/bi/data/", expression)
+        self.assertTrue((BI / "set_data_folder.py").is_file())
 
 
 if __name__ == "__main__":

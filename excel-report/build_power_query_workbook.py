@@ -13,7 +13,9 @@ The workbook is saved next to this script as crm-sales-dashboard.xlsx.
 from __future__ import annotations
 
 import csv
+import re
 import sys
+import zipfile
 from pathlib import Path
 
 import pythoncom
@@ -24,6 +26,9 @@ ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data" / "raw"
 OUT = Path(__file__).resolve().parent / "crm-sales-dashboard.xlsx"
 DATA_FOLDER = str(RAW.resolve()) + "\\"
+# The saved workbook derives this path from its own location (see main());
+# DATA_FOLDER above is only used while the builder is loading the queries.
+PORTABLE_PATH_FORMULA = '=LEFT(CELL("filename",$A$1),FIND("[",CELL("filename",$A$1))-1)&"..\\data\\raw\\"'
 
 ROYAL = "1D4ED8"
 ROYAL_DARK = "1E3A8A"
@@ -41,6 +46,46 @@ def rgb(hex_color: str) -> int:
     hex_color = hex_color.lstrip("#")
     r, g, b = (int(hex_color[i : i + 2], 16) for i in (0, 2, 4))
     return r + g * 256 + b * 65536
+
+
+def sanitize_workbook_metadata(path: Path) -> None:
+    """Remove local paths/usernames Excel writes to a saved workbook.
+
+    The DataFolder parameter is a formula after the final save, so its cached
+    value can be normalised to a relative sample without changing behaviour.
+    """
+    tmp = path.with_name(path.name + ".clean.tmp")
+    with zipfile.ZipFile(path, "r") as zin, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+        for info in zin.infolist():
+            data = zin.read(info.filename)
+            name = info.filename
+            if name == "xl/workbook.xml":
+                text = data.decode("utf-8")
+                text = re.sub(
+                    r"<mc:AlternateContent\b[^>]*>.*?<x15ac:absPath\b[^>]*/>.*?</mc:AlternateContent>",
+                    "", text, count=1, flags=re.S,
+                )
+                data = text.encode("utf-8")
+            elif name == "docProps/core.xml":
+                text = data.decode("utf-8")
+                text = re.sub(r"<cp:lastModifiedBy>.*?</cp:lastModifiedBy>", "<cp:lastModifiedBy>Albert Namsaraev</cp:lastModifiedBy>", text)
+                data = text.encode("utf-8")
+            elif name.startswith("xl/pivotCache/pivotCacheDefinition") and name.endswith(".xml"):
+                text = data.decode("utf-8")
+                text = re.sub(r'refreshedBy="[^"]*"', 'refreshedBy="Albert Namsaraev"', text)
+                data = text.encode("utf-8")
+            elif name.startswith("xl/worksheets/sheet") and name.endswith(".xml"):
+                text = data.decode("utf-8")
+                if 'CELL("filename"' in text:
+                    text, count = re.subn(
+                        r'(<f[^>]*>[^<]*CELL\("filename"[^<]*</f>)<v>[^<]*</v>',
+                        r"\1<v>..\\data\\raw\\</v>", text, count=1,
+                    )
+                    if count != 1:
+                        raise RuntimeError("Could not normalise the cached DataFolder formula value")
+                    data = text.encode("utf-8")
+            zout.writestr(info, data)
+    tmp.replace(path)
 
 
 def read_csv(filename: str) -> list[dict]:
@@ -294,6 +339,7 @@ def main():
     xl.AskToUpdateLinks = False
     xl.EnableEvents = False
     wb = xl.Workbooks.Add()
+    saved = False
     try:
         # ------------------------------------------------------------ sheets
         readme = wb.Worksheets.Item(1)
@@ -320,10 +366,9 @@ def main():
         params.Range("A1").Interior.Color = rgb(ROYAL)
         params.Range("A1").Font.Color = rgb(WHITE)
         params.Range("A1").Font.Bold = True
-        params.Range("A2").NumberFormat = "@"
         params.Range("A2").Font.Name = "Consolas"
         params.Range("A2").Font.Size = 9
-        params.Range("C1").Value = "Change the path in A2 if the project is moved to another folder, then click Data → Refresh All."
+        params.Range("C1").Value = "DataFolder is calculated from this workbook's location. Keep the workbook in excel-report/ so it finds data/raw; then Data → Refresh All."
         params.Range("C1").Font.Name = FONT
         params.Range("C1").Font.Size = 9
         params.Range("C1").Font.Color = rgb(MUTED)
@@ -702,9 +747,9 @@ def main():
         readme_rows = [
             ("Open the dashboard", "Dashboard shows KPI cards, three charts and a manager table for the month selected in the Month slicer. Initial month: 2017-12."),
             ("Refresh", "Data → Refresh All reloads the CSV files through Power Query and refreshes PivotCaches, PivotTables, charts and the slicer."),
-            ("If the folder moves", "Update Parameters!A2 (tblParameters) to the local data/raw folder, then Data → Refresh All."),
+            ("Data folder", "Parameters!A2 is a formula that finds data/raw relative to this workbook. Keep the workbook in excel-report/; no path editing is needed."),
             ("Data source", "Kaggle: CRM + Sales + Opportunities by Mursaleen Ameer (innocentmfa), Apache License 2.0. Dataset describes a fictional company's CRM."),
-            ("Power Query", "Products, Teams, Accounts and Opportunities are loaded from CSV and cleaned in Power Query (typed columns, joins, normalized product, account fill, cycle days, close month, won revenue, week start, full-week flag)."),
+            ("Power Query", "Products, Teams, Accounts and Opportunities are loaded from CSV and cleaned in Power Query. ClosedOpportunities and WeeklyData are derived queries (typed columns, joins, normalized product, account fill, cycle days, close month, won revenue, week start, full-week flag)."),
             ("PivotTables", "Monthly, Weekly, Pivots and manager table are real PivotTables. Win rate and average deal size are formulas on the dashboard using PivotTable totals."),
             ("Design notes", "I prefer light reports: white background, one royal-blue accent (#1D4ED8), no decorative underlines, pale blue fills instead of heavy borders, and blue gradient data bars for weekly revenue. More in the repository README."),
             ("Worksheets", "Monthly and Weekly show details. Data_Quality lists checks. Parameters holds the data folder. Data_* and Pivots sheets are hidden and can be unhidden via right-click a sheet tab → Unhide."),
@@ -841,6 +886,7 @@ def main():
             wb.BuiltinDocumentProperties("Title").Value = "CRM Sales Dashboard — Excel + Power Query + PivotTables"
             wb.BuiltinDocumentProperties("Subject").Value = "Kaggle CRM Sales Opportunities"
             wb.BuiltinDocumentProperties("Author").Value = "Albert Namsaraev"
+            wb.BuiltinDocumentProperties("Last author").Value = "Albert Namsaraev"
             wb.BuiltinDocumentProperties("Comments").Value = "Source: Kaggle CRM + Sales + Opportunities by Mursaleen Ameer (innocentmfa), Apache License 2.0; fictional company CRM."
         except Exception as exc:
             print("docprops warning", exc)
@@ -855,6 +901,13 @@ def main():
                 ws.Move(After=wb.Worksheets.Item(desired[idx - 1]))
         dash_sheet.Activate()
         wb.SaveAs(str(OUT), FileFormat=51)
+        # From now on the workbook exists on disk, so CELL("filename") can
+        # resolve its location. Store DataFolder as a portable formula instead
+        # of this machine's absolute path.
+        params.Range("A2").Formula = PORTABLE_PATH_FORMULA
+        xl.CalculateFull()
+        wb.Save()
+        saved = True
         print("Saved:", OUT)
         print("Queries:", wb.Queries.Count, "PivotTables:", sum(wb.Worksheets(i).PivotTables().Count for i in range(1, wb.Worksheets.Count + 1)))
         print("Slicers:", wb.SlicerCaches.Count, "Charts on Dashboard:", dash_sheet.ChartObjects().Count)
@@ -868,6 +921,8 @@ def main():
             pass
         xl.Quit()
         pythoncom.CoUninitialize()
+    if saved:
+        sanitize_workbook_metadata(OUT)
 
 
 if __name__ == "__main__":

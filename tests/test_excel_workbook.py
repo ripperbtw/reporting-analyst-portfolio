@@ -116,6 +116,16 @@ class ExcelWorkbookTests(unittest.TestCase):
             self.assertTrue(any(n.startswith("customXml/") for n in names))
             self.assertGreater(len(zf.read("customXml/item1.xml")), 50_000)
             self.assertIn("dataBar", zf.read("xl/worksheets/sheet4.xml").decode("utf-8", "ignore"))
+            # the saved workbook must be portable: no absolute Windows paths,
+            # personal usernames or document metadata leaking from the build PC
+            all_xml = "\n".join(
+                zf.read(n).decode("utf-8", "ignore")
+                for n in names if n.endswith(".xml") or n.endswith(".rels")
+            )
+            self.assertNotIn("absPath", all_xml)
+            self.assertNotRegex(all_xml, r"[A-Za-z]:\\Users\\")
+            self.assertIn('CELL("filename"', all_xml)
+            self.assertIn("..\\data\\raw\\", all_xml)
 
         self.assertEqual(self.book["Dashboard"].sheet_state, "visible")
         for sheet in ("Pivots", "Data_Opportunities", "Data_Closed"):
