@@ -15,7 +15,7 @@ import sqlite3
 from pathlib import Path
 
 from build_database import build_database
-from set_data_folder import set_data_folder
+from bi.set_data_folder import set_data_folder
 
 HERE = Path(__file__).resolve().parent
 BI_DATA = HERE / "bi" / "data"
