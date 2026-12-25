@@ -1,0 +1,20 @@
+issue_type,order_id,record_key,record_count,extra_record_count,duplicate_amount,currency,detail
+DUPLICATE_INTERNAL_ENTRY,ORD-2026-000430,"BILL-2026-000430, BILL-2026-800003",2,1,2293.97,USD,Multiple billing entries share one order. Reverse the extra posting and keep the primary invoice.
+DUPLICATE_INTERNAL_ENTRY,ORD-2026-000200,"BILL-2026-000200, BILL-2026-800002",2,1,389.67,USD,Multiple billing entries share one order. Reverse the extra posting and keep the primary invoice.
+DUPLICATE_INTERNAL_ENTRY,ORD-2026-000020,"BILL-2026-000020, BILL-2026-800001",2,1,317.58,EUR,Multiple billing entries share one order. Reverse the extra posting and keep the primary invoice.
+DUPLICATE_PROVIDER_CAPTURE,ORD-2026-000473,"TXN-2026-000473, TXN-2026-800002",2,1,1117.05,GBP,Distinct captures for one order remain after event-ID deduplication. Review the later capture.
+DUPLICATE_PROVIDER_CAPTURE,ORD-2026-000622,"TXN-2026-000622, TXN-2026-800004",2,1,715.27,GBP,Distinct captures for one order remain after event-ID deduplication. Review the later capture.
+DUPLICATE_PROVIDER_CAPTURE,ORD-2026-000537,"TXN-2026-000537, TXN-2026-800003",2,1,253.1,USD,Distinct captures for one order remain after event-ID deduplication. Review the later capture.
+DUPLICATE_PROVIDER_CAPTURE,ORD-2026-000391,"TXN-2026-000391, TXN-2026-800001",2,1,128.98,USD,Distinct captures for one order remain after event-ID deduplication. Review the later capture.
+PROVIDER_EXPORT_DUPLICATE,ORD-2026-000684,TXN-2026-000684,2,1,1580.77,GBP,Identical provider_txn_id repeated in the provider export. Remove extra rows before totals.
+PROVIDER_EXPORT_DUPLICATE,ORD-2026-000536,TXN-2026-000536,2,1,1546.86,EUR,Identical provider_txn_id repeated in the provider export. Remove extra rows before totals.
+PROVIDER_EXPORT_DUPLICATE,ORD-2026-000410,TXN-2026-000410,2,1,1501.87,EUR,Identical provider_txn_id repeated in the provider export. Remove extra rows before totals.
+PROVIDER_EXPORT_DUPLICATE,ORD-2026-000678,TXN-2026-000678,2,1,1204.15,USD,Identical provider_txn_id repeated in the provider export. Remove extra rows before totals.
+PROVIDER_EXPORT_DUPLICATE,ORD-2026-000123,TXN-2026-000123,2,1,1202.15,USD,Identical provider_txn_id repeated in the provider export. Remove extra rows before totals.
+PROVIDER_EXPORT_DUPLICATE,ORD-2026-000180,TXN-2026-000180,2,1,1128.33,USD,Identical provider_txn_id repeated in the provider export. Remove extra rows before totals.
+PROVIDER_EXPORT_DUPLICATE,ORD-2026-000530,TXN-2026-000530,2,1,880.8,USD,Identical provider_txn_id repeated in the provider export. Remove extra rows before totals.
+PROVIDER_EXPORT_DUPLICATE,ORD-2026-000425,TXN-2026-000425,2,1,751.06,USD,Identical provider_txn_id repeated in the provider export. Remove extra rows before totals.
+PROVIDER_EXPORT_DUPLICATE,ORD-2026-000341,TXN-2026-000341,2,1,458.29,GBP,Identical provider_txn_id repeated in the provider export. Remove extra rows before totals.
+PROVIDER_EXPORT_DUPLICATE,ORD-2026-000333,TXN-2026-000333,2,1,342.77,USD,Identical provider_txn_id repeated in the provider export. Remove extra rows before totals.
+PROVIDER_EXPORT_DUPLICATE,ORD-2026-000585,TXN-2026-000585,2,1,338.45,USD,Identical provider_txn_id repeated in the provider export. Remove extra rows before totals.
+PROVIDER_EXPORT_DUPLICATE,ORD-2026-000300,TXN-2026-000300,2,1,77.84,EUR,Identical provider_txn_id repeated in the provider export. Remove extra rows before totals.

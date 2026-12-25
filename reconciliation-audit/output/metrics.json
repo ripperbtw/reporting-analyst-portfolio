@@ -1,0 +1,112 @@
+{
+  "scope": "Synthetic payment-capture reconciliation, January-March 2026; USD translation at illustrative period-end rates.",
+  "source_rows": {
+    "payments_provider_raw": 743,
+    "internal_billing_raw": 728
+  },
+  "business_order_count": 732,
+  "matched_exact": 654,
+  "matched_with_1day_timing": 30,
+  "review_required": 48,
+  "review_rate_pct": 6.6,
+  "provider_net_usd_after_ordinary_dedup": 876162.01,
+  "internal_booked_usd_after_ordinary_dedup": 869662.3,
+  "net_provider_excess_usd": 6499.71,
+  "raw_provider_net_usd": 890646.44,
+  "raw_internal_booked_usd": 872688.93,
+  "raw_gap_usd": 17957.51,
+  "estimated_exposure_usd": 33724.55,
+  "status_counts": {
+    "PROVIDER_ONLY": 7,
+    "INTERNAL_ONLY": 5,
+    "DUPLICATE_PROVIDER_CAPTURE": 4,
+    "PROVIDER_EXPORT_DUPLICATE": 12,
+    "DUPLICATE_INTERNAL_ENTRY": 3,
+    "AMOUNT_MISMATCH_UNEXPLAINED": 3,
+    "AMOUNT_MISMATCH_FEE": 5,
+    "CURRENCY_MISMATCH": 3,
+    "DATE_MISMATCH": 6,
+    "MATCHED_TIMING_DIFFERENCE": 30,
+    "MATCHED": 654
+  },
+  "status_exposure_usd": {
+    "PROVIDER_ONLY": 11325.42,
+    "INTERNAL_ONLY": 3998.74,
+    "DUPLICATE_PROVIDER_CAPTURE": 2690.8,
+    "PROVIDER_EXPORT_DUPLICATE": 11793.63,
+    "DUPLICATE_INTERNAL_ENTRY": 3026.63,
+    "AMOUNT_MISMATCH_UNEXPLAINED": 60.98,
+    "AMOUNT_MISMATCH_FEE": 151.12,
+    "CURRENCY_MISMATCH": 677.23,
+    "DATE_MISMATCH": 0.0,
+    "MATCHED_TIMING_DIFFERENCE": 0.0,
+    "MATCHED": 0.0
+  },
+  "status_requires_review": {
+    "PROVIDER_ONLY": 7,
+    "INTERNAL_ONLY": 5,
+    "DUPLICATE_PROVIDER_CAPTURE": 4,
+    "PROVIDER_EXPORT_DUPLICATE": 12,
+    "DUPLICATE_INTERNAL_ENTRY": 3,
+    "AMOUNT_MISMATCH_UNEXPLAINED": 3,
+    "AMOUNT_MISMATCH_FEE": 5,
+    "CURRENCY_MISMATCH": 3,
+    "DATE_MISMATCH": 6,
+    "MATCHED_TIMING_DIFFERENCE": 0,
+    "MATCHED": 0
+  },
+  "currency_pairs": [
+    {
+      "provider_currency": "EUR",
+      "internal_currency": "GBP",
+      "orders": 2
+    },
+    {
+      "provider_currency": "USD",
+      "internal_currency": "EUR",
+      "orders": 1
+    }
+  ],
+  "date_mismatch_lags": [
+    {
+      "days_after_capture": 2,
+      "orders": 4
+    },
+    {
+      "days_after_capture": 3,
+      "orders": 1
+    },
+    {
+      "days_after_capture": 4,
+      "orders": 1
+    }
+  ],
+  "date_mismatches_that_equal_settlement_date": 6,
+  "unexplained_signed_usd": 1.38,
+  "source_quality": {
+    "PAYMENTS_PROVIDER": {
+      "missing_required_values": 0,
+      "nonpositive_amounts": 0,
+      "arithmetic_failures": 0,
+      "rows": 743
+    },
+    "INTERNAL_BILLING": {
+      "missing_required_values": 0,
+      "nonpositive_amounts": 0,
+      "arithmetic_failures": 0,
+      "rows": 728
+    }
+  },
+  "top_action_items": [
+    {
+      "order_id": "ORD-2026-000430",
+      "status": "DUPLICATE_INTERNAL_ENTRY",
+      "exposure_usd": 2293.97
+    },
+    {
+      "order_id": "ORD-2026-090004",
+      "status": "PROVIDER_ONLY",
+      "exposure_usd": 2183.16
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+SELECT
+    order_id,
+    reconciliation_status,
+    requires_review,
+    priority_rank,
+    provider_txn_id,
+    provider_captured_date,
+    provider_method,
+    ROUND(provider_net_amount, 2) AS provider_net_amount,
+    provider_currency,
+    provider_net_usd,
+    provider_capture_count,
+    provider_export_extra_rows,
+    internal_billing_entry_id,
+    internal_invoice_id,
+    internal_booked_payment_date,
+    ROUND(internal_booked_amount, 2) AS internal_booked_amount,
+    internal_currency,
+    internal_booked_usd,
+    internal_entry_count,
+    date_difference_days,
+    amount_difference_usd,
+    estimated_exposure_usd,
+    exposure_basis
+FROM v_reconciliation_results
+ORDER BY priority_rank, order_id;

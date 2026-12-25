@@ -1,0 +1,84 @@
+{
+  "description": "Deterministic synthetic payment reconciliation dataset. All names and amounts are fictional.",
+  "seed": 20260331,
+  "period": {
+    "from": "2026-01-05",
+    "to": "2026-03-31"
+  },
+  "rows": {
+    "payments_provider": 743,
+    "internal_billing": 728,
+    "fx_rates": 3
+  },
+  "base_orders": 720,
+  "business_order_count": 732,
+  "expected_status_counts": {
+    "AMOUNT_MISMATCH_FEE": 5,
+    "AMOUNT_MISMATCH_UNEXPLAINED": 3,
+    "CURRENCY_MISMATCH": 3,
+    "DATE_MISMATCH": 6,
+    "MATCHED_TIMING_DIFFERENCE": 30,
+    "PROVIDER_EXPORT_DUPLICATE": 12,
+    "DUPLICATE_PROVIDER_CAPTURE": 4,
+    "DUPLICATE_INTERNAL_ENTRY": 3,
+    "PROVIDER_ONLY": 7,
+    "INTERNAL_ONLY": 5,
+    "MATCHED": 654
+  },
+  "anomaly_examples": [
+    {
+      "order_id": "ORD-2026-000020",
+      "type": "DUPLICATE_INTERNAL_ENTRY"
+    },
+    {
+      "order_id": "ORD-2026-000123",
+      "type": "PROVIDER_EXPORT_DUPLICATE"
+    },
+    {
+      "order_id": "ORD-2026-000180",
+      "type": "PROVIDER_EXPORT_DUPLICATE"
+    },
+    {
+      "order_id": "ORD-2026-000200",
+      "type": "DUPLICATE_INTERNAL_ENTRY"
+    },
+    {
+      "order_id": "ORD-2026-000300",
+      "type": "PROVIDER_EXPORT_DUPLICATE"
+    },
+    {
+      "order_id": "ORD-2026-000333",
+      "type": "PROVIDER_EXPORT_DUPLICATE"
+    },
+    {
+      "order_id": "ORD-2026-000341",
+      "type": "PROVIDER_EXPORT_DUPLICATE"
+    },
+    {
+      "order_id": "ORD-2026-000391",
+      "type": "DUPLICATE_PROVIDER_CAPTURE"
+    },
+    {
+      "order_id": "ORD-2026-000410",
+      "type": "PROVIDER_EXPORT_DUPLICATE"
+    },
+    {
+      "order_id": "ORD-2026-000425",
+      "type": "PROVIDER_EXPORT_DUPLICATE"
+    },
+    {
+      "order_id": "ORD-2026-000430",
+      "type": "DUPLICATE_INTERNAL_ENTRY"
+    },
+    {
+      "order_id": "ORD-2026-000473",
+      "type": "DUPLICATE_PROVIDER_CAPTURE"
+    }
+  ],
+  "notes": [
+    "DATASET IS SYNTHETIC: no customer, invoice, or payment data is real.",
+    "FX rates are illustrative period-end policy rates, not market quotes.",
+    "Provider net_amount equals gross_amount minus fee_amount for every normal record.",
+    "Dates differing by one calendar day are within the stated reconciliation tolerance."
+  ]
+}

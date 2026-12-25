@@ -5,6 +5,7 @@ __pycache__/
 .vscode/
 ~$*.xlsx
 sql-reporting/reporting.db
+reconciliation-audit/output/reconciliation.db
 **/.pbi/
 .DS_Store
 Thumbs.db
