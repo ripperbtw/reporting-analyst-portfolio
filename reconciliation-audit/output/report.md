@@ -49,7 +49,7 @@ The two source files contain **0 structural-quality failures** across missing re
 
 ## What to review first
 
-The ranked work queue is in [`output/exception_action_queue.csv`](output/exception_action_queue.csv). The two largest items by estimated exposure are:
+The ranked work queue is in [`output/exception_action_queue.csv`](exception_action_queue.csv). The two largest items by estimated exposure are:
 
 - `ORD-2026-000430` — DUPLICATE_INTERNAL_ENTRY, estimated exposure $2,293.97.
 - `ORD-2026-090004` — PROVIDER_ONLY, estimated exposure $2,183.16.

@@ -245,7 +245,7 @@ The two source files contain **{quality_failures} structural-quality failures** 
 
 ## What to review first
 
-The ranked work queue is in [`output/exception_action_queue.csv`](output/exception_action_queue.csv). The two largest items by estimated exposure are:
+The ranked work queue is in [`output/exception_action_queue.csv`](exception_action_queue.csv). The two largest items by estimated exposure are:
 
 {top_item_lines}
 

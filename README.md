@@ -24,6 +24,8 @@ the result means.
 open the executive report for the reasoning, or go directly to the project
 README for method, outputs and reproduction steps.
 
+**Standalone project repositories:** [CRM Sales Dashboard — Excel](https://github.com/ripperbtw/excel-crm-sales-dashboard) · [CRM Sales Reporting — SQL + Power BI](https://github.com/ripperbtw/crm-sales-reporting-powerbi) · [Payment Reconciliation & Data Quality Audit](https://github.com/ripperbtw/payment-reconciliation-audit)
+
 ## Featured Projects
 
 ### 01 · CRM Sales Dashboard
