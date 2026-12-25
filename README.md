@@ -1,88 +1,190 @@
 # Reporting, BI & Data Quality Portfolio
 
-Three independent analytics projects: two reporting builds on a public Kaggle
-CRM dataset and one synthetic payment-reconciliation audit.
+**From raw data to a clear, checked business answer.**
 
-![CRM Sales Dashboard — Excel](excel-report/dashboard-preview.png)
+I'm Albert Namsaraev, a Business Management student at Harbin Institute of
+Technology. These three projects show how I work from source data to a usable
+report: clean the inputs, define the measure, test the totals and explain what
+the result means.
 
-## Projects
+**Stack:** Excel · Power Query · SQL · SQLite · Power BI · DAX · Python<br>
+**Open to:** internships in business analysis, reporting, data quality and operations.
 
-| Project | Method | What it shows |
+## Start Here
+
+| I want to see | Go straight to |
+|---|---|
+| Excel dashboard | [Excel Dashboard Preview](excel-report/dashboard-preview.png) · [Excel Workbook](excel-report/crm-sales-dashboard.xlsx) |
+| SQL reporting | [SQL Reporting Results](sql-reporting/output/report.md) |
+| Power BI report | [Power BI Dashboard Preview](sql-reporting/bi/dashboard-preview.png) |
+| Reconciliation audit | [Payment Reconciliation Dashboard](reconciliation-audit/dashboard-preview.png) · [Executive Audit Report](reconciliation-audit/output/report.md) |
+| Implementation details | [Technical Documentation](#technical-overview) · [design notes](docs/design-notes.md) · [project READMEs](#featured-projects) |
+
+**Recommended paths:** start with the dashboard previews for the result, then
+open the executive report for the reasoning, or go directly to the project
+README for method, outputs and reproduction steps.
+
+## Featured Projects
+
+### 01 · CRM Sales Dashboard
+**Excel · Power Query · PivotTables · PivotCharts**
+
+**Business problem.** Sales managers need a reliable monthly view of won
+revenue, win rate and team performance without rebuilding reports from raw
+exports.
+
+**Solution.** A refreshable Excel 2021 workbook on the public Kaggle CRM Sales
+Opportunities dataset. Six Power Query queries clean and join the source
+tables; eight PivotTables, three PivotCharts and a month slicer drive a
+one-page dashboard.
+
+**Main result.** **$10,005,534** won revenue for 2017 at a **63.2%** win rate;
+the weekly view reconciles to the annual total with a **$0** difference.
+
+[Project README](excel-report/README.md) · [Dashboard preview](excel-report/dashboard-preview.png) · [Excel workbook](excel-report/crm-sales-dashboard.xlsx)
+
+[![Excel CRM Sales Dashboard for December 2017, with KPI cards, monthly revenue chart, office and product charts, and manager table](excel-report/dashboard-preview.png)](excel-report/dashboard-preview.png)
+
+### 02 · CRM Sales Reporting
+**SQL · SQLite · Power BI · DAX**
+
+**Business problem.** The same CRM data needs a repeatable reporting layer and
+a management view that lets users explore results without editing a workbook.
+
+**Solution.** A SQLite view and eight SQL queries produce monthly, weekly,
+office, product, manager and sector reports. A 6,711-row data mart feeds a
+Power BI Project with six DAX measures and an interactive Sales Overview page.
+
+**Main result.** The default **December 2017** view reports **$1,131,573** in
+won revenue from **511** won deals at a **78.5%** win rate; the full-year
+revenue matches the Excel build.
+
+[Project README](sql-reporting/README.md) · [Power BI dashboard preview](sql-reporting/bi/dashboard-preview.png) · [SQL reporting results](sql-reporting/output/report.md) · [Power BI project](sql-reporting/bi/crm-sales-dashboard/CRM%20Sales%20Dashboard.pbip)
+
+[![Power BI CRM Sales Performance dashboard for December 2017, with revenue and win-rate KPI cards, monthly trend, regional office and product charts, and manager table](sql-reporting/bi/dashboard-preview.png)](sql-reporting/bi/dashboard-preview.png)
+
+### 03 · Payment Reconciliation & Data Quality Audit
+**SQL · Python · SQLite**
+
+**Business problem.** Finance needs to know where provider receipts and
+internal billing disagree, why the numbers differ, how much is at stake, and
+which records require attention first.
+
+**Solution.** A deterministic synthetic dataset and an eight-step SQLite
+reconciliation. SQL views and window functions classify missing records,
+duplicates, amount, currency and date exceptions; the result is a financial
+exposure view and a ranked action queue. Python generates the data, runs the
+checks, writes the report and renders the scorecard.
+
+**Main result.** Of **732** order keys, **654** matched exactly and **30**
+were within one-day tolerance. **48** need review; estimated correction
+exposure is **$33,724.55**, with a **$6,499.71** net provider excess after
+cleanup.
+
+[Project README](reconciliation-audit/README.md) · [Reconciliation dashboard](reconciliation-audit/dashboard-preview.png) · [Executive audit report](reconciliation-audit/output/report.md) · [Exception action queue](reconciliation-audit/output/exception_action_queue.csv)
+
+[![Royal-blue payment reconciliation scorecard with 732 orders, 48 exceptions, $33,724.55 estimated exposure and a ranked bar chart of exception types](reconciliation-audit/dashboard-preview.png)](reconciliation-audit/dashboard-preview.png)
+
+## Portfolio Results
+
+| Project | Headline result | Control check |
 |---|---|---|
-| [CRM Sales Dashboard](excel-report/README.md) | **Excel + Power Query + PivotTables** | Power Query cleans six source queries; 8 PivotTables, 3 PivotCharts and a month slicer drive the dashboard, monthly, weekly and quality views |
-| [CRM Sales Reporting](sql-reporting/README.md) | **SQL + Power BI** | SQLite view and 8 SQL queries prepare the reporting mart; a Power BI Project with TMDL model, 6 DAX measures and an interactive `Sales Overview` page presents it |
-| [Payment Reconciliation & Data Quality Audit](reconciliation-audit/README.md) | **SQL + Python + SQLite** | Eight SQL steps reconcile a provider export to internal billing, explain the gap, measure exposure and produce a ranked exception action queue |
+| CRM Sales Dashboard | **$10,005,534** won revenue · **63.2%** win rate in 2017 | Full weeks plus outside days equal annual revenue: **$0.00** difference |
+| CRM Sales Reporting | Default December view: **$1,131,573** revenue · **511** won deals · **78.5%** win rate | **6,711** closed opportunities in the BI mart; full-year total agrees with Excel |
+| Payment Reconciliation | **48 of 732** orders need review · **$33,724.55** estimated exposure | **654** exact matches + **30** one-day timing differences; **11** project tests |
 
-![Power BI dashboard](sql-reporting/bi/dashboard-preview.png)
+## Technical Overview
 
-![Payment reconciliation audit](reconciliation-audit/dashboard-preview.png)
+The portfolio moves from preparation through analysis to a report someone can
+act on:
 
-## Key numbers
+- **Prepare:** Power Query cleans, joins and derives fields for Excel; a
+  normalized SQLite view is the single transformation layer for SQL and Power
+  BI; the reconciliation audit uses a deterministic Python data generator.
+- **Analyse and model:** SQL joins, CTEs, conditional aggregation, window
+  functions and views in the CRM and reconciliation work; six explicit DAX
+  measures over the BI data mart.
+- **Report:** PivotTables, PivotCharts and a month slicer in Excel; an
+  interactive PBIP report in Power BI; a scorecard, exception queue and written
+  audit in the reconciliation project.
+- **Assure:** documented normalization and quality checks, a $0 weekly
+  reconciliation, explicit amount/date/currency rules, and **31 automated
+  tests** across Excel, SQL, Power BI and reconciliation.
+- **Explain:** every project opens with its business question and closes with
+  outputs, limitations and the result in plain language. All deliverables
+  follow one restrained royal-blue design system; see
+  [design notes](docs/design-notes.md).
 
-- **8,800** opportunities: **6,711** closed (4,238 Won / 2,473 Lost) and **2,089** open.
-- 2017 won revenue: **$10,005,534**; win rate **63.2%**; average deal size **$2,360.91**.
-- December 2017: **$1,131,573** won revenue, **511** won deals, **78.5%** win rate, average deal **$2,214.43**.
-- Weekly reconciliation: 43 full weeks + 5 days outside full weeks = full-year revenue, difference **$0**.
-- The Excel workbook has 6 Power Query definitions, 8 PivotTables and 3 charts. The Power BI page has 10 visuals and a working month slicer; the default selection is `2017-12`.
-- Reconciliation audit: **732** order keys, **654** exact matches, **30** one-day timing differences inside tolerance, **48** exceptions. Net provider excess after ordinary deduplication: **$6,499.71**; estimated correction exposure: **$33,724.55**.
+## Project Structure
 
-## Design notes — how I prefer reports to look
+```text
+reporting-analyst-portfolio/
+├── README.md
+├── data/
+│   └── raw/                         # original Kaggle CRM CSVs (5 files)
+├── excel-report/                    # Project 01 — Excel dashboard
+│   ├── crm-sales-dashboard.xlsx
+│   ├── build_power_query_workbook.py
+│   └── *-preview.png
+├── sql-reporting/                   # Project 02 — SQL reporting + Power BI
+│   ├── schema.sql · build_database.py · run_reports.py · export_bi_data.py
+│   ├── queries/                     # 8 SQL reporting queries
+│   ├── output/                      # CSVs, report.md, validation.json
+│   └── bi/                          # PBIP project, data mart, preview, notes
+├── reconciliation-audit/            # Project 03 — payment reconciliation
+│   ├── data/                        # synthetic raw CSVs and generation manifest
+│   ├── sql/                         # schema, views and 8 analysis queries
+│   ├── src/                         # generator, SQLite builder, runner, renderer
+│   ├── output/                      # audit report, metrics and evidence CSVs
+│   └── dashboard-preview.png
+├── tests/                           # 4 test modules · 31 tests
+├── docs/design-notes.md             # Royal Blue visual system
+├── requirements.txt
+└── LICENSE
+```
 
-I find reports easier to read when the layout stays quiet:
+## Reproducibility
 
-- **White background, one blue accent.** Royal blue `#1D4ED8` marks titles, headers, bars and selected values; dark royal `#1E3A8A` carries important numbers. Everything else is white, pale blue or muted grey.
-- **No decorative underlines.** Section headings rely on colour, weight and spacing instead of lines. Table borders are kept minimal; fills separate areas.
-- **Keep a gradient where it helps.** Weekly Won revenue uses a soft royal-blue gradient data bar. Its scale is capped at 900,000 so the longest bar uses less than half the cell and the right-aligned number stays readable. The gradient is a cue for magnitude, not decoration.
-- **Light hierarchy.** Small blue labels sit above large numbers; card backgrounds are pale `#EFF6FF`, not white with heavy outlines. Chart axes are small and grey, series are a single blue, and gridlines are quiet.
-- **Few numbers, well placed.** KPI cards show the main result; detail lives in monthly, weekly, manager or SQL tables. Values are right-aligned and use one decimal convention.
-- **Show the month once.** Excel uses a month slicer at the top right; Power BI uses a dropdown slicer. In both, the month filter drives the cards and selected-month views while the monthly trend still shows the full year.
-
-### How that is implemented
-
-- **Excel:** white sheets, no heading underlines or bottom rules; royal-blue headings; pale blue KPI label bands and alternating `#F7FAFF` rows; header fills in `#1D4ED8`. The weekly `Won revenue` range carries the only gradient data bar. Pivot headers and chart titles use the same palette. Formatting code lives in [excel-report/build_power_query_workbook.py](excel-report/build_power_query_workbook.py).
-- **Power BI:** white page, pale blue KPI cards, royal-blue bars and table header, dark-blue card values, no borders or shadows, muted grey axis labels hidden where direct labels are used. Month slicer defaults to December and has `NoFilter` interaction with the monthly trend. Formatting is stored in the PBIR visual files.
-- **Reconciliation scorecard:** white canvas, pale-blue KPI cards, royal-blue gradient bars and no decorative rules. The preview is generated from `reconciliation-audit/output/metrics.json` by `reconciliation-audit/src/render_dashboard.py`.
-- **Resume:** same palette; heading rules and underlines removed.
-
-## Data
-
-Source for the two CRM projects: **CRM + Sales + Opportunities** by Mursaleen Ameer (`innocentmfa`) on Kaggle — <https://www.kaggle.com/datasets/innocentmfa/crm-sales-opportunities>.
-
-License: **Apache License 2.0**. Raw files are stored unmodified in `data/raw/`. The Kaggle page describes a fictional company's CRM. See [data/README.md](data/README.md) for provenance, fields and quality notes.
-
-The reconciliation audit uses a separate, deterministic **synthetic** dataset; no real customer or payment data is involved. See [reconciliation-audit/data/README.md](reconciliation-audit/data/README.md) for schema and provenance.
-
-## Run and verify
+From the repository root:
 
 ```bash
 python -m pip install -r requirements.txt
+
+# Project 02 — SQL reporting, BI mart and tests
 python sql-reporting/build_database.py
 python sql-reporting/run_reports.py
 python sql-reporting/export_bi_data.py
+
+# Project 03 — synthetic data, reconciliation, report and scorecard
 python reconciliation-audit/src/generate_data.py
 python reconciliation-audit/src/run_reconciliation.py
 python reconciliation-audit/src/render_dashboard.py
+
+# All 31 tests
 python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-Rebuilding the Excel workbook requires Windows with Microsoft Excel 2021 or newer:
+**Power BI:** `export_bi_data.py` also sets the model's `DataFolder` to your
+local checkout, because Power BI's file connector needs an absolute path.
+Then open `sql-reporting/bi/crm-sales-dashboard/CRM Sales Dashboard.pbip` in
+Power BI Desktop and click **Refresh** if the data is not shown yet. The
+project is an editable TMDL + PBIR project, not a static image.
+
+**Excel:** rebuilding `excel-report/crm-sales-dashboard.xlsx` requires Windows
+with Microsoft Excel 2021 or newer. The committed workbook is already refreshed
+and its Power Query source finds `data/raw` from the workbook's own location;
+no path edit is needed.
 
 ```bash
 python excel-report/build_power_query_workbook.py
 ```
 
-`export_bi_data.py` also sets the Power BI model's `DataFolder` to your local checkout, because Power BI's file connector needs an absolute path. Then open [CRM Sales Dashboard.pbip](sql-reporting/bi/crm-sales-dashboard/CRM%20Sales%20Dashboard.pbip) in Power BI Desktop and click **Refresh** if data is not shown yet. The Excel workbook finds `data/raw` automatically from its saved location — no path edit is needed.
+The SQL reporting layer uses the Python standard library; the scorecard
+renderer uses Pillow from `requirements.txt`. SQLite database files are
+generated locally and ignored by Git.
 
-## Structure
+## Data & License
 
-```text
-data/          raw Kaggle files, source metadata, license, data notes
-excel-report/  Power Query + PivotTable workbook, builder, previews, README
-sql-reporting/ SQLite schema, queries, outputs, SQL → Power BI project
-reconciliation-audit/  Synthetic provider-vs-ledger SQL reconciliation and action queue
-tests/         SQL, Excel package, BI project and reconciliation checks
-```
-
-## License
-
-Code and written materials: MIT. CRM dataset: Apache License 2.0 (see `data/LICENSE-APACHE-2.0.txt` and `data/NOTICE.md`). The synthetic reconciliation data is original to this repository and released under the same MIT terms as the code.
+- **Projects 01 and 02:** [CRM + Sales + Opportunities](https://www.kaggle.com/datasets/innocentmfa/crm-sales-opportunities) by Mursaleen Ameer (`innocentmfa`), Apache License 2.0. Raw files are unmodified in [`data/raw/`](data/raw/); see [data notes](data/README.md) for provenance and quality findings.
+- **Project 03:** synthetic payment data generated by [`generate_data.py`](reconciliation-audit/src/generate_data.py); no real customer or payment records. The dataset is released under the repository's MIT terms; see [reconciliation data notes](reconciliation-audit/data/README.md).
+- **Code and written materials:** MIT — see [LICENSE](LICENSE). The Kaggle dataset retains its own [Apache License 2.0](data/LICENSE-APACHE-2.0.txt).

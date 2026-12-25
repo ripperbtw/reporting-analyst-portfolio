@@ -44,10 +44,14 @@ The closed-deal reporting period is **2017-03-01 to 2017-12-31** (all closed dea
 
 ## Derived fields
 
-Used in Excel and in the SQL view `v_opportunities`:
+The Excel queries and the SQL view `v_opportunities` apply the same business
+rules with different field names:
 
-- `product_clean` / `product`: `GTXPro` → `GTX Pro`;
-- `manager`, `regional_office`: from `sales_teams` matched on `sales_agent`;
-- `account_filled`: missing account → `Unknown`;
-- `cycle_days`: `close_date − engage_date` in days when both exist;
-- `close_month`: `YYYY-MM` of `close_date` for closed deals.
+- **Product:** Excel `product_clean`; SQL `product` (raw value in `product_raw`)
+  maps `GTXPro` → `GTX Pro`.
+- **Account:** Excel `account_filled`; SQL `account` (raw value in `account_raw`)
+  maps a missing account → `Unknown`.
+- **`manager`, `regional_office`:** from `sales_teams` matched on `sales_agent`.
+- **`cycle_days`:** `close_date − engage_date` in days when both exist.
+- **`close_month`:** `YYYY-MM` of `close_date` for closed deals.
+- **`won_revenue`:** `close_value` for Won deals, otherwise zero.
