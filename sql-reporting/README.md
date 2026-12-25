@@ -1,4 +1,4 @@
-# Project 02 — CRM Sales Reporting
+# Project 02 — Automated CRM Reporting
 
 **SQL · SQLite · Power BI · DAX**
 

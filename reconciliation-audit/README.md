@@ -1,4 +1,4 @@
-# Project 03 — Payment Reconciliation & Data Quality Audit
+# Project 01 — Payment Reconciliation Audit
 
 **SQL · Python · SQLite · synthetic data**
 

@@ -1,4 +1,4 @@
-# Project 01 — CRM Sales Dashboard
+# Project 03 — Sales & KPI Dashboard
 
 **Excel 2021 · Power Query · PivotTables · PivotCharts**
 
@@ -28,7 +28,7 @@ months visible for context.
 
 ## Visual Preview
 
-![Excel CRM Sales Dashboard for December 2017, with KPI cards, monthly revenue chart, regional office and product charts, and a manager performance table](dashboard-preview.png)
+![Sales & KPI Dashboard preview for December 2017, with KPI cards, monthly revenue chart, regional office and product charts, and a manager performance table](dashboard-preview.png)
 
 *Main dashboard — the month slicer is set to `2017-12`.*
 
